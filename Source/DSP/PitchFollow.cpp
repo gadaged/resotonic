@@ -200,6 +200,15 @@ void PitchFollowEngine::runDetection() noexcept
         globalMax = computeNsdf (fullLo, fullHi);
         pickPeak (lagMin, lagMax, kPeakThreshold * globalMax, peakLag, peakVal);
     }
+    else if (restricted && (peakLag >= hi - 1 || peakLag <= lo + 1))
+    {
+        // v0.11 escape: the restricted window only offered a window-edge
+        // argmax. An input below half the locked f0 yields a boundary-clamped
+        // ~f0/2 artifact; the octave guard would then hold the stale lock
+        // forever (case R). An edge-clamped fallback is not a usable peak.
+        globalMax = computeNsdf (fullLo, fullHi);
+        pickPeak (lagMin, lagMax, kPeakThreshold * globalMax, peakLag, peakVal);
+    }
 
     if (peakLag <= 0)
         return;
@@ -220,22 +229,20 @@ void PitchFollowEngine::runDetection() noexcept
     const float fsDecim = (float) (fs / (double) kDecimFactor);
     const double f0 = (double) fsDecim / refinedLag;
 
-    // --- octave guard: an f0 one octave below/above the locked note (within
-    // +/- 30 cents) may only take over when MARKEDLY more confident (2x) - and
-    // even then only after 5 consecutive readings (below). This is the main
-    // "flickers an octave up and down once a second" failure mode of plain
-    // autocorrelation; anything weaker holds the current note. ---
+    // --- octave guard (v0.11): a reading one octave below/above the locked
+    // note (within +/- 30 cents) is a candidate, not an instant update - it
+    // needs kOctaveConfirmHits consecutive readings (below). v0.9 required
+    // 2x the lock's confidence as well; that made genuine octave leaps of a
+    // clean input untrackable (the same NSDF peak on both sides), which the
+    // new register follow needs. The flicker protection now lives entirely in
+    // the consecutive-reading count: alternating readings never reach it. ---
     bool octaveCandidate = false;
     if (activePc >= 0 && activeF0 > 0.0)
     {
         const double centsDown = std::abs (1200.0 * std::log2 (f0 / (activeF0 * 0.5)));
         const double centsUp   = std::abs (1200.0 * std::log2 (f0 / (activeF0 * 2.0)));
         if (centsDown <= kOctaveCents || centsUp <= kOctaveCents)
-        {
-            if (peakVal < kOctaveConfRatio * activeConf)
-                return;                              // hold the current note
             octaveCandidate = true;
-        }
     }
 
     const int pc = ((int) std::lround (69.0 + 12.0 * std::log2 (f0 / 440.0)) % 12 + 12) % 12;
@@ -255,8 +262,9 @@ void PitchFollowEngine::runDetection() noexcept
     // been the measurement for >= 150 ms in total (gappy but consistent input).
     // Flickering input (chords, alternating readings) reaches neither and the
     // previous lock is HELD: the harmonised degree never flutters. Octave
-    // candidates (see the guard above) always need 5 consecutive readings.
-    if (pc == activePc)
+    // candidates (same pitch class one octave off included - v0.11) always
+    // need 5 consecutive readings.
+    if (pc == activePc && ! octaveCandidate)
     {
         activeF0 = f0;                           // keep tracking small pitch drift
         activeConf = peakVal;

@@ -346,6 +346,7 @@ struct FollowInfo
     std::atomic<int> degree { -1 };   // scale degree of the followed note
     std::atomic<int> pc[kMaxNotes];   // pitch class of each resonator slot
     std::atomic<int> midiIdleMs { 9999 }; // ms since the last incoming MIDI message
+    std::atomic<int> octShiftSemi { 0 }; // v0.11: audio-follow register shift, semitones (0 / +/-12)
 };
 
 //==============================================================================

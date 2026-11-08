@@ -2,6 +2,8 @@
 
 #include <juce_audio_basics/juce_audio_basics.h>
 
+#include <cmath>
+
 #include "../Parameters.h"
 
 namespace tr
@@ -24,10 +26,10 @@ namespace tr
 // reading (3 consecutive identical measurements, or the same pc measured for
 // >= 150 ms); unstable input (chords) holds the previous lock - no degree
 // flutter. A half/double-frequency reading (within +/- 30 cents of an exact
-// octave) additionally needs 2x the confidence of the current lock AND 5
-// consecutive confirmations, and every freshly changed pitch class is pinned
-// for >= 300 ms - ambiguous material can neither flicker an octave up and
-// down nor undo a change instantly (v0.9).
+// octave) always needs 5 consecutive confirmations, and every freshly changed
+// pitch class is pinned for >= 300 ms - ambiguous material can neither flicker
+// an octave up and down nor undo a change instantly (v0.9; v0.11 dropped the
+// 2x-confidence bar so genuine octave leaps track for the register follow).
 //
 // Runs entirely on the audio thread: fixed-size member buffers only, no
 // allocations and no locks after prepare().
@@ -50,6 +52,19 @@ public:
     // diagnostics / offline tests - the published state is the pitch class.
     double getDetectedHz() const noexcept { return activeF0; }
 
+    // NSDF peak (0..1) of the locked reading, 0 while not locked. v0.11: the
+    // processor gates the Note-mode envelope retrig on it - polyphonic or
+    // noisy input yields confirmed-looking pcs with weak peaks.
+    double getConfidence() const noexcept { return activeConf; }
+
+    // MIDI note (rounded) of the locked reading, -1 while not locked. v0.11:
+    // lets the chord slots follow the input's register (octave follow).
+    int getDetectedMidiNote() const noexcept
+    {
+        return activeF0 > 0.0
+            ? (int) std::lround (69.0 + 12.0 * std::log2 (activeF0 / 440.0)) : -1;
+    }
+
     bool isActive() const noexcept { return activePc >= 0; }
 
 private:
@@ -70,7 +85,6 @@ private:
     static constexpr float kConfidenceGate = 0.5f;  // NSDF peak floor for a usable measurement
     static constexpr float kPeakThreshold  = 0.85f; // MPM: first peak >= 0.85 * global max wins
     static constexpr double kOctaveCents   = 30.0;  // "one octave away" tolerance
-    static constexpr double kOctaveConfRatio = 2.0; // octave jump must be this much more confident
     static constexpr int   kOctaveConfirmHits = 5;  // consecutive readings an octave jump needs
     static constexpr double kCandidateHoldSec = 0.150; // slow-path confirmation time
     static constexpr double kPcHoldSec     = 0.300; // a changed pc is pinned for at least this long
@@ -119,6 +133,16 @@ inline int followPcToSemitones (int pc, int scaleIdx, int chordIdx, int outSemis
     for (int n = 0; n < kMaxNotes; ++n)
         outSemis[n] = degs[n] < 0 ? -1 : degreeToSemitone (scaleIdx, degs[n]);
     return degree;
+}
+
+// v0.11 audio-follow register: semitone shift of the chord-slot base towards
+// the detected octave, clamped to +/-1 octave around the OCTAVE knob so the
+// resonance cannot run away with a high or low input.
+inline int followOctaveShiftSemitones (int detMidiNote, int baseOctave) noexcept
+{
+    const int detOct = detMidiNote / 12 - 1;   // MIDI 60 (C4) -> octave 4
+    return 12 * (detOct > baseOctave + 1 ? 1
+               : (detOct < baseOctave - 1 ? -1 : detOct - baseOctave));
 }
 
 } // namespace tr

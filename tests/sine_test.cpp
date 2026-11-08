@@ -27,6 +27,12 @@
 // crossfade, constant amplitude, no MIDI) retrigs via the pitch detector,
 // which now runs whenever Sync = Note (case P); the crush scope frames
 // (input = raw input, crushed = after the crush stage; case Q).
+// v0.11: the Note retrig fires only on strong NSDF locks (case P: steady
+// noise / polyphony never retrigs beyond the onset and never reaches the
+// 0.9 confidence floor) and the audio-follow register (case R: the chord-slot
+// base follows the detected octave, clamped to +/-1 octave). Octave leaps
+// now track after 5 consecutive confirmations - the v0.9 2x-confidence bar
+// made them untrackable (case O exercises the quiet exact octave).
 // Built standalone with cl + JUCE sources; NOT part of the plugin CMake.
 
 #include <cmath>
@@ -175,7 +181,7 @@ int main()
     const auto input1s = makeSine (48000);
     const auto input2s = makeSine (96000);
 
-    std::printf ("Resotonic v0.10 offline sine test (fs=%.0f, block=%d, sine %.0f Hz amp %.2f)\n",
+    std::printf ("Resotonic v0.11 offline sine test (fs=%.0f, block=%d, sine %.0f Hz amp %.2f)\n",
                  kFs, kBlock, kSineHz, kAmp);
 
     // --- case A: bypass transparency (drive 0, squash 0 -> w == 0) ---
@@ -1051,7 +1057,7 @@ int main()
     // partner reads confidence ~1.0 exactly like the lock, so the held note
     // NEVER flickers - while a real non-octave note change still tracks. ---
     {
-        std::printf ("\nCase O: octave hysteresis: 220 Hz 1 s -> quiet 440 Hz 1 s (hold) -> 330 Hz 0.7 s (tracks)\n");
+        std::printf ("\nCase O: octave tracking: 220 Hz 1 s -> quiet 440 Hz 1 s (5-hit confirm) -> 330 Hz 0.7 s (tracks)\n");
         PitchFollowEngine pf;
         pf.prepare (kFs, kBlock);
         juce::AudioBuffer<float> buf (1, kBlock);
@@ -1078,12 +1084,25 @@ int main()
                 pcA == 9 && std::abs (hzA - 220.0) <= 6.0,
                 "pc=" + std::to_string (pcA) + ", f0=" + num (hzA, 6) + " Hz");
 
+        // v0.11: the engine also publishes the absolute register and the NSDF
+        // confidence of the lock (the processor gates the Note retrig on it).
+        const int midiA = pf.getDetectedMidiNote();
+        report ("engine publishes the register: 220 Hz -> MIDI 57", midiA == 57,
+                "midi=" + std::to_string (midiA));
+        report ("clean tone locks with high confidence (>= 0.9)", pf.getConfidence() >= 0.9,
+                "conf=" + num (pf.getConfidence(), 4));
+
         feed (440.0, 0.2f, 48000);                     // 1 s: quieter exact octave
         const int pcOct = pf.getPitchClass();
         const double hzOct = pf.getDetectedHz();
-        report ("quiet exact octave (440 Hz) held at 220 Hz",
-                pcOct == 9 && std::abs (hzOct - 220.0) <= 6.0,
+        // v0.11: an exact octave change tracks after 5 consecutive confirmations
+        // (the register follow needs genuine octave leaps; the v0.9 2x-confidence
+        // bar made them untrackable).
+        report ("quiet exact octave (440 Hz) tracks after confirmations",
+                pcOct == 9 && std::abs (hzOct - 440.0) <= 6.0,
                 "pc=" + std::to_string (pcOct) + ", f0=" + num (hzOct, 6) + " Hz");
+        report ("register follows the octave: MIDI 69", pf.getDetectedMidiNote() == 69,
+                "midi=" + std::to_string (pf.getDetectedMidiNote()));
 
         feed (330.0, kAmp, 33600);                     // 0.7 s: E4 - a real change
         const int pcE = pf.getPitchClass();
@@ -1091,6 +1110,8 @@ int main()
         report ("non-octave change (330 Hz) still tracks",
                 pcE == 4 && std::abs (hzE - 330.0) <= 6.0,
                 "pc=" + std::to_string (pcE) + ", f0=" + num (hzE, 6) + " Hz");
+        report ("register tracks the change: 330 Hz -> MIDI 64", pf.getDetectedMidiNote() == 64,
+                "midi=" + std::to_string (pf.getDetectedMidiNote()));
     }
 
     // --- case P: Note-mode pitch retrig (v0.10). A legato note change (220 ->
@@ -1104,7 +1125,7 @@ int main()
     // retrig) is covered by case N: pitchChanged=false there must leave the
     // 8-transient count bit-identical to v0.9. ---
     {
-        std::printf ("\nCase P: sync Note, no MIDI: legato 220 -> 262 Hz (30 ms fade, flat amp) retrigs >= 2\n");
+        std::printf ("\nCase P: sync Note, no MIDI: legato 220 -> 262 Hz (30 ms fade, flat amp) retrigs >= 2; noise/polyphony only at onset\n");
         TonalResonatorAudioProcessor proc;
         proc.prepareToPlay (kFs, kBlock);
 
@@ -1169,6 +1190,166 @@ int main()
         for (size_t k = 0; k < times.size(); ++k)
             detail += " " + num (times[k], 4) + " ms";
         report ("legato pair retrigs >= 2 in 1.5 s (onset + note change)", count >= 2, detail);
+
+        // v0.11: polyphonic / noisy material must NOT machine-gun the envelope.
+        // The retrig is gated on NSDF confidence >= 0.9, so a weak (but
+        // confirmed-looking) lock can never fire it. Both materials below are
+        // steady in amplitude: even the onset retrig happens once.
+        auto countRetrigs = [&] (const std::vector<float>& input)
+        {
+            TonalResonatorAudioProcessor p2;
+            p2.prepareToPlay (kFs, kBlock);
+            auto set2 = [&p2] (const char* id, float v)
+            {
+                if (auto* pp = p2.apvts.getParameter (id))
+                    pp->setValueNotifyingHost (pp->getNormalisableRange().convertTo0to1 (v));
+            };
+            set2 ("sync", 2.0f);
+            set2 ("drive", 6.0f);
+            set2 ("squash", 18.0f);
+            set2 ("shape", 1.0f);
+            set2 ("follow", 0.0f);
+
+            juce::AudioBuffer<float> b (2, kBlock);
+            b.clear();
+            juce::MidiBuffer m;
+            int hits = 0;
+            bool armed = true;
+            for (int start = 0; start < (int) input.size(); start += kBlock)
+            {
+                const int chunk = juce::jmin (kBlock, (int) input.size() - start);
+                for (int i = 0; i < chunk; ++i)
+                {
+                    b.getWritePointer (0)[i] = input[(size_t) (start + i)];
+                    b.getWritePointer (1)[i] = input[(size_t) (start + i)];
+                }
+                p2.processBlock (b, m);
+                const float env = p2.getSquashMeters().env.load (std::memory_order_relaxed);
+                if (armed && env > 0.6f)
+                {
+                    ++hits;
+                    armed = false;
+                }
+                else if (! armed && env < 0.3f)
+                    armed = true;
+            }
+            return hits;
+        };
+
+        // deterministic white noise, ~0.35 peak
+        std::vector<float> noise ((size_t) n);
+        unsigned seed = 12345u;
+        for (auto& x : noise)
+        {
+            seed = seed * 1664525u + 1013904223u;
+            x = 0.35f * ((float) (seed >> 8) / 8388608.0f - 1.0f);
+        }
+        const int noiseHits = countRetrigs (noise);
+        report ("steady noise: no pitch machine-gun (onset only, <= 2)",
+                noiseHits <= 2, "count=" + std::to_string (noiseHits));
+
+        // engine-level: white noise never reaches the 0.9 confidence floor
+        PitchFollowEngine pfn;
+        pfn.prepare (kFs, kBlock);
+        double maxConf = 0.0;
+        juce::AudioBuffer<float> mbuf (1, kBlock);
+        for (int start = 0; start < n; start += kBlock)
+        {
+            const int chunk = juce::jmin (kBlock, n - start);
+            for (int i = 0; i < chunk; ++i)
+                mbuf.getWritePointer (0)[i] = noise[(size_t) (start + i)];
+            pfn.process (mbuf.getReadPointer (0), chunk);
+            maxConf = juce::jmax (maxConf, pfn.getConfidence());
+        }
+        report ("noise never reaches retrig confidence (< 0.9)", maxConf < 0.9,
+                "maxConf=" + num (maxConf, 4));
+
+        // polyphony: 220 + 262 Hz, constant amplitude
+        std::vector<float> twotone ((size_t) n);
+        for (int i = 0; i < n; ++i)
+        {
+            const double t = (double) i / kFs;
+            twotone[(size_t) i] = (float) (kAmp * 0.5
+                * (std::sin (juce::MathConstants<double>::twoPi * 220.0 * t)
+                   + std::sin (juce::MathConstants<double>::twoPi * 262.0 * t)));
+        }
+        const int twoHits = countRetrigs (twotone);
+        report ("polyphonic two-tone: no pitch machine-gun (onset only, <= 2)",
+                twoHits <= 2, "count=" + std::to_string (twoHits));
+    }
+
+    // --- case R: octave follow (v0.11). The audio-follow register shifts the
+    // chord-slot base towards the detected octave, clamped to +/-1 octave
+    // around the OCTAVE knob (base octave 3 = MIDI 48 C3). Only non-octave
+    // changes are used: an exact octave change is held by the v0.9 hysteresis.
+    // 220 Hz A3 -> shift 0; 262 Hz C4 -> +12 st; 123.5 Hz B2 -> -12 st. ---
+    {
+        std::printf ("\nCase R: audio-follow register: 220 -> 262 -> 123.5 Hz, shift 0 / +12 / -12 st\n");
+
+        // unit: the clamp itself (docs: detOct = midi/12 - 1, clamped to base +/-1)
+        struct ShiftCase { int midi, base, expect; };
+        const ShiftCase shifts[] =
+            { { 57, 3, 0 }, { 69, 3, 12 }, { 81, 3, 12 }, { 45, 3, -12 }, { 69, 4, 0 }, { 69, 5, -12 } };
+        bool clampOk = true;
+        std::string clampDetail;
+        for (const auto& sc : shifts)
+        {
+            const int got = followOctaveShiftSemitones (sc.midi, sc.base);
+            clampOk = clampOk && got == sc.expect;
+            clampDetail += (clampDetail.empty() ? "" : ", ")
+                + std::to_string (sc.midi) + "/" + std::to_string (sc.base) + "->" + std::to_string (got);
+        }
+        report ("octave shift clamp: +/-1 octave around the base", clampOk, clampDetail);
+
+        TonalResonatorAudioProcessor proc;
+        proc.prepareToPlay (kFs, kBlock);
+        auto setParam = [&proc] (const char* id, float rawValue)
+        {
+            if (auto* p = proc.apvts.getParameter (id))
+                p->setValueNotifyingHost (p->getNormalisableRange().convertTo0to1 (rawValue));
+        };
+        setParam ("follow", 2.0f);     // Audio
+        setParam ("target", 0.0f);     // Chord (register follow is chord-only)
+        setParam ("octave", 3.0f);     // base C3 = MIDI 48
+        // squash / crush stay at their (off) defaults
+
+        juce::AudioBuffer<float> buf (2, kBlock);
+        buf.clear();
+        juce::MidiBuffer midi;
+        long long absSample = 0;
+        auto feedRegister = [&] (double hz, int seconds)
+        {
+            const int total = seconds * 48000;
+            for (int start = 0; start < total; start += kBlock)
+            {
+                const int chunk = juce::jmin (kBlock, total - start);
+                for (int i = 0; i < chunk; ++i)
+                {
+                    const float a = (float) (kAmp * std::sin (
+                        juce::MathConstants<double>::twoPi * hz
+                            * (double) (absSample + i) / kFs));
+                    buf.getWritePointer (0)[i] = a;
+                    buf.getWritePointer (1)[i] = a;
+                }
+                absSample += chunk;
+                proc.processBlock (buf, midi);
+            }
+        };
+
+        feedRegister (220.0, 2);       // A3: midi 57, octave 3 -> shift 0
+        const int shift1 = proc.getFollowInfo().octShiftSemi.load();
+        report ("220 Hz (A3) keeps the base octave (0 st)", shift1 == 0,
+                "shift=" + std::to_string (shift1));
+
+        feedRegister (262.0, 2);       // C4: midi 60, octave 4 -> +12 st
+        const int shift2 = proc.getFollowInfo().octShiftSemi.load();
+        report ("262 Hz (C4) shifts the base up (+12 st)", shift2 == 12,
+                "shift=" + std::to_string (shift2));
+
+        feedRegister (123.5, 2);       // B2: midi 47, octave 2 -> -12 st
+        const int shift3 = proc.getFollowInfo().octShiftSemi.load();
+        report ("123.5 Hz (B2) shifts the base down (-12 st)", shift3 == -12,
+                "shift=" + std::to_string (shift3));
     }
 
     // --- case Q: crush scope (v0.10). The published frame carries the last

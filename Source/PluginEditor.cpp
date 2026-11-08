@@ -23,7 +23,7 @@ namespace
             // SQUASH scope; the crush scope lives inside the BITCRUSH section)
             { {  10, 508, 220, 124 }, "FILTER"    },
             { { 240, 508, 320, 124 }, "BITCRUSH"  },
-            { { 570, 508, 380, 124 }, "PRESS"     },
+            { { 570, 508, 380, 124 }, "SQUASH"    },
         }};
     }
 
@@ -68,7 +68,7 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
     // Persisted theme / accent (state properties written by applyUiTheme):
     // applied first, so every control's first paint already uses them.
     lnf.applyUiTheme ((int) processorRef.apvts.state.getProperty ("theme", 0) != 0,
-                      (int) processorRef.apvts.state.getProperty ("accent", 0));
+                      resolveAccentFromState());
 
     // All controls live in the canvas (see EditorCanvas) - the editor itself
     // only paints the letterbox background and hosts the resize grip.
@@ -76,7 +76,7 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
 
     canvas.addAndMakeVisible (titleLabel);   // bitmap-font "RESOTONIC", paints itself
 
-    subtitleLabel.setText ("makes noise sing in key", juce::dontSendNotification);
+    subtitleLabel.setText ("turns any noise into notes in your key", juce::dontSendNotification);
     subtitleLabel.setFont (juce::Font (juce::FontOptions (13.0f)));
     subtitleLabel.setJustificationType (juce::Justification::centredLeft);
     canvas.addAndMakeVisible (subtitleLabel);
@@ -104,7 +104,21 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
     canvas.addAndMakeVisible (accentSwatch);
     accentSwatch.onClick = [this]
     {
-        applyUiTheme (lnf.isLightTheme(), (lnf.getAccentIndex() + 1) % trgui::kNumAccents);
+        // v0.11: a picker menu instead of cycling 12 colours by click; each
+        // row is drawn in its accent for the current theme, the live one ticked.
+        juce::PopupMenu menu;
+        for (int i = 0; i < trgui::kNumAccents; ++i)
+        {
+            juce::PopupMenu::Item item;
+            item.itemID   = i + 1;
+            item.text     = trgui::kAccents[i].name;
+            item.colour   = juce::Colour (lnf.isLightTheme() ? trgui::kAccents[i].onLight
+                                                             : trgui::kAccents[i].onDark);
+            item.isTicked = (i == lnf.getAccentIndex());
+            item.action   = [this, i] { applyUiTheme (lnf.isLightTheme(), i); };
+            menu.addItem (item);
+        }
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&accentSwatch));
     };
 
     canvas.addAndMakeVisible (spectrumView);
@@ -137,6 +151,10 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
     followLabel.setJustificationType (juce::Justification::centredLeft);
     followLabel.getProperties().set ("trPixelCaption", 1);
     canvas.addAndMakeVisible (followLabel);
+    scaleLabel.setText ("SCALE", juce::dontSendNotification);
+    scaleLabel.setJustificationType (juce::Justification::centredLeft);
+    scaleLabel.getProperties().set ("trPixelCaption", 1);
+    canvas.addAndMakeVisible (scaleLabel);
 
     // CHORD SOURCE: MIDI follow is cut from the UI but the parameter keeps its
     // 3 choices (old states with follow = 1 keep working). Combo item 1 = "Off"
@@ -340,6 +358,11 @@ void TonalResonatorAudioProcessorEditor::applyUiTheme (bool lightTheme, int acce
 {
     lnf.applyUiTheme (lightTheme, accentIndex);
     persistUiTheme();
+    // v0.11: a ComboBox copies its text colour into the internal label only at
+    // lookAndFeelChanged time, so a live theme switch left every combo's
+    // label in the previous theme's colour (white text on light). Re-notify
+    // the whole subtree so all components re-resolve from the new palette.
+    canvas.sendLookAndFeelChange();
     spectrumView.themeChanged();   // re-bake the grid image (caches palette colours)
     repaint();                     // everything else reads the palette per paint
     applyTargetEnableState (true);
@@ -350,7 +373,21 @@ void TonalResonatorAudioProcessorEditor::persistUiTheme()
 {
     auto& state = processorRef.apvts.state;
     state.setProperty ("theme", lnf.isLightTheme() ? 1 : 0, nullptr);
-    state.setProperty ("accent", lnf.getAccentIndex(), nullptr);
+    // v0.11: the accent persists by name; the legacy int "accent" property is
+    // left untouched (only pre-v0.11 states ever read it).
+    state.setProperty ("accentName", juce::String (trgui::kAccents[lnf.getAccentIndex()].name), nullptr);
+}
+
+int TonalResonatorAudioProcessorEditor::resolveAccentFromState() const
+{
+    // Name property first (v0.11+); fall back to the legacy int index remapped
+    // through the insertion table (kLegacyAccentIndex).
+    auto& state = processorRef.apvts.state;
+    const int byName = trgui::accentIndexFromName (state.getProperty ("accentName").toString());
+    if (byName >= 0)
+        return byName;
+    const int legacy = (int) state.getProperty ("accent", 0);
+    return (legacy >= 0 && legacy < trgui::kNumLegacyAccents) ? trgui::kLegacyAccentIndex[legacy] : 0;
 }
 
 //==============================================================================
@@ -418,6 +455,10 @@ void TonalResonatorAudioProcessorEditor::updateScaleEnableState()
     const int followIdx = followParam == nullptr ? 0
         : juce::roundToInt (followParam->load (std::memory_order_relaxed));
     scaleBox.setEnabled (! chordTarget || followIdx > 0);
+    scaleLabel.setColour (juce::Label::textColourId,
+                          juce::Colour ((chordTarget && followIdx == 0) ? lnf.palette().faint
+                                                                        : lnf.palette().muted));
+    scaleLabel.repaint();
 }
 
 void TonalResonatorAudioProcessorEditor::updateNotesEnableState (bool force)
@@ -467,7 +508,7 @@ void TonalResonatorAudioProcessorEditor::setTooltips()
 {
     presetBox.setTooltip ("Factory preset");
     themeToggle.setTooltip ("Theme: dark / light");
-    accentSwatch.setTooltip ("Accent colour: click to cycle");
+    accentSwatch.setTooltip ("Accent colour: pick from menu");
 
     keyBox.setTooltip ("Key: root note of the scale");
     targetBox.setTooltip ("Target: Chord = four chord slots; Scale / Chromatic = notes built from the scale");
@@ -587,16 +628,24 @@ void TonalResonatorAudioProcessorEditor::resized()
         keyRow.removeFromLeft (4);
         targetBox.setBounds (keyRow);
 
-        scaleBox.setBounds (a.removeFromTop (18));       a.removeFromTop (1);
-
-        auto chordRow = a.removeFromTop (18);            a.removeFromTop (2);
+        auto chordRow = a.removeFromTop (18);            a.removeFromTop (1);
         chordBox.setBounds (chordRow);
+
+        // v0.11: SCALE sits beside CHORD SOURCE (it steers the diatonic follow
+        // and the Scale target), both under pixel captions.
+        auto captionRow = a.removeFromTop (9);           a.removeFromTop (1);
+        scaleLabel.setBounds  (captionRow.removeFromLeft ((captionRow.getWidth() - 4) / 2));
+        captionRow.removeFromLeft (4);
+        followLabel.setBounds (captionRow);
+
+        auto pairRow = a.removeFromTop (18);             a.removeFromTop (2);
+        scaleBox.setBounds  (pairRow.removeFromLeft ((pairRow.getWidth() - 4) / 2));
+        pairRow.removeFromLeft (4);
+        followBox.setBounds (pairRow);
 
         auto bottom = a;
         octaveKnob.setBounds (bottom.removeFromLeft (64));
         bottom.removeFromLeft (6);
-        followLabel.setBounds    (bottom.removeFromTop (9));   bottom.removeFromTop (1);
-        followBox.setBounds      (bottom.removeFromTop (18));  bottom.removeFromTop (2);
         followInfoView.setBounds (bottom);
     }
 

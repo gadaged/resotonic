@@ -34,8 +34,9 @@ public:
 
     // pitchChanged (v0.10): a confirmed input pitch-class change (processor-side
     // detector, Note sync only) - legato note changes carry no amplitude attack,
-    // so the transient fallback cannot see them. Merged with noteOnHit into at
-    // most one retrig per block.
+    // so the transient fallback cannot see them. v0.11: the processor fires it
+    // only on strong (NSDF >= 0.9) locks. Merged with noteOnHit into at most
+    // one retrig per block.
     void process (juce::AudioBuffer<float>& buffer, bool noteOnHit, bool pitchChanged,
                   double bpm, double ppqPosition, bool playheadValid);
 

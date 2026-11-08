@@ -5,3 +5,5 @@ out/
 tests/*.obj
 tests/*.exe
 tests/diag_out.txt
+tests/obj/
+tests/*.manifest

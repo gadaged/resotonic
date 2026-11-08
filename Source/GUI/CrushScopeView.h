@@ -34,6 +34,12 @@ public:
 
         frame = f;
         hasFrame = true;
+        // v0.11: the audio thread publishes a frame every block (~every 10 ms),
+        // so redrawing each editor tick made the trace race past the eye. Keep
+        // the latest frame but rebuild only every 3rd tick (~10 fps at the
+        // 30 Hz editor timer) - slow enough to follow.
+        if (++redrawTick % 3 != 0)
+            return;
         rebuildPaths();
         repaint();
     }
@@ -102,6 +108,7 @@ private:
     juce::Rectangle<float> plotRect;
     juce::Path inputPath, crushedPath;
     bool hasFrame = false;
+    int  redrawTick = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (CrushScopeView)
 };

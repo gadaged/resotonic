@@ -135,7 +135,7 @@ void TonalResonatorAudioProcessor::prepareToPlay (double sampleRate, int samples
     lastPitchRun = false;
     lastSquashPc = -1;
     pitchRetrigCooldown = 0;
-    pitchRetrigInterval = juce::jmax (1, (int) (0.080 * sampleRate + 0.5));
+    pitchRetrigInterval = juce::jmax (1, (int) (0.140 * sampleRate + 0.5));
     crushFrame = {};
     lastMidiMs = 0.0;
 }
@@ -296,11 +296,14 @@ void TonalResonatorAudioProcessor::processBlock (juce::AudioBuffer<float>& buffe
 
         // v0.10: a confident pitch-class change retrigs the Note-mode envelope
         // (the detector publishes a pc only after its own 3-measurement
-        // confirmation + 300 ms pin; the cooldown below is an extra guard so a
-        // flapping reading cannot machine-gun the envelope). Uncertain input
-        // (no pc) changes nothing - only the transient fallback remains.
+        // confirmation + 300 ms pin). v0.11: additionally gated on the NSDF
+        // confidence of the lock - polyphonic/noisy material yields confirmed
+        // pcs with weak peaks, and only a strong reading may fire (or arm the
+        // cooldown). Uncertain input (no pc) changes nothing - only the
+        // transient fallback remains.
         const int sqPc = pitchFollow.getPitchClass();
-        if (sqPc >= 0 && sqPc != lastSquashPc && pitchRetrigCooldown <= 0)
+        if (sqPc >= 0 && sqPc != lastSquashPc && pitchRetrigCooldown <= 0
+            && pitchFollow.getConfidence() >= kSquashRetrigConf)
         {
             if (syncIdx == 2)
                 pitchChanged = true;
@@ -329,6 +332,7 @@ void TonalResonatorAudioProcessor::processBlock (juce::AudioBuffer<float>& buffe
     int slotSemis[tr::kMaxSlots] = {};   // semitone offsets relative to the key root
     int numSlots = 0;
     int followDegree = -1;               // published to the GUI (-1 = not following)
+    int followOctShiftSemi = 0;          // v0.11: audio-follow register shift (0 / +/-12), published
 
     if (targetIdx == 1 || targetIdx == 2)
     {
@@ -362,6 +366,13 @@ void TonalResonatorAudioProcessor::processBlock (juce::AudioBuffer<float>& buffe
         {
             // detector returns an absolute pitch class; harmonisation is relative
             followPc = ((pitchFollow.getPitchClass() - rootPc) % 12 + 12) % 12;
+
+            // v0.11: the register follows the input too - the slot base shifts
+            // towards the detected octave, clamped to +/-1 octave (see
+            // followOctaveShiftSemitones). MIDI follow keeps pc-only semantics.
+            const int detMidi = pitchFollow.getDetectedMidiNote();
+            if (detMidi >= 0)
+                followOctShiftSemi = tr::followOctaveShiftSemitones (detMidi, octave);
         }
 
         // semis[n] < 0 marks a disabled slot (triads have no 7th); the resonator
@@ -384,7 +395,7 @@ void TonalResonatorAudioProcessor::processBlock (juce::AudioBuffer<float>& buffe
             cs.slotGainsDb[n]    = noteGainsDb[n];
             cs.slotWidthMults[n] = widthMults[n];
             cs.slotFreqs[n] = slotSemis[n] < 0 ? 0.0f
-                : (float) (tr::midiToFreq (baseMidi + slotSemis[n])
+                : (float) (tr::midiToFreq (baseMidi + followOctShiftSemi + slotSemis[n])
                            * std::pow (2.0, fineCents[n] / 1200.0));
         }
     }
@@ -407,6 +418,7 @@ void TonalResonatorAudioProcessor::processBlock (juce::AudioBuffer<float>& buffe
         followInfo.pc[n].store (pc, std::memory_order_relaxed);
     }
     followInfo.degree.store (followDegree, std::memory_order_relaxed);
+    followInfo.octShiftSemi.store (followOctShiftSemi, std::memory_order_relaxed);
     // v0.8: ms since the last MIDI message (clamped; 9999 = no MIDI recently)
     const double idleMs = lastMidiMs > 0.0
         ? (juce::Time::getMillisecondCounterHiRes() - lastMidiMs) : 9999.0;

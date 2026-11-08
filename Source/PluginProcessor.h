@@ -124,7 +124,10 @@ private:
     bool lastPitchRun = false;               // detector was fed last block (false->true edge resets it)
     int  lastSquashPc = -1;                  // last pitch class seen by the Note-mode retrig (-1 = none)
     int  pitchRetrigCooldown = 0;            // samples left before the next pitch retrig is allowed
-    int  pitchRetrigInterval = 3840;         // min retrig spacing, 80 ms at 48 kHz (set in prepareToPlay)
+    int  pitchRetrigInterval = 3840;         // min retrig spacing, 140 ms at 48 kHz (set in prepareToPlay)
+    // v0.11: the Note-mode pitch retrig fires only on a strong detector lock -
+    // NSDF peak floor (clean tones sit near 1.0, polyphony/noise well below).
+    static constexpr float kSquashRetrigConf = 0.9f;
     double lastMidiMs = 0.0;                 // informational only (once per block)
 
     tr::PresetManager presetManager;

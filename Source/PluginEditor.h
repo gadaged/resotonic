@@ -90,8 +90,8 @@ private:
 };
 
 //==============================================================================
-// Header micro-control: the current accent colour as a small swatch; every
-// click cycles to the next entry of trgui::kAccents (editor handles it).
+// Header micro-control: the current accent colour as a small swatch; clicking
+// opens the accent picker menu (the editor builds it from trgui::kAccents).
 class AccentSwatch : public juce::Component,
                      public juce::SettableTooltipClient
 {
@@ -244,6 +244,10 @@ private:
     void applyUiTheme (bool lightTheme, int accentIndex);
     void persistUiTheme();
 
+    // v0.11: accent persistence moved from an int index to the accent NAME
+    // ("accentName"); resolves the stored state to a current table index.
+    int  resolveAccentFromState() const;
+
     // CHORD SOURCE (v0.10): the MIDI follow mode is cut from the UI, the 3-choice
     // parameter stays. The combo maps Off/Audio onto parameter indices 0/2.
     void applyChordSourceSelection();
@@ -266,6 +270,7 @@ private:
     // HARMONY
     juce::ComboBox keyBox, targetBox, scaleBox, chordBox, followBox;   // follow: Off / Audio (UI)
     juce::Label followLabel;      // pixel caption above the chord source combo
+    juce::Label scaleLabel;       // pixel caption above the scale combo (beside CHORD SOURCE)
     Knob octaveKnob { "OCTAVE", Knob::Size::M };
     FollowInfoView followInfoView;
 
