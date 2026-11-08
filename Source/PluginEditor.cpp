@@ -70,6 +70,7 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
 
     // All controls live in the canvas (see EditorCanvas) - the editor itself
     // only paints the letterbox background and hosts the resize grip.
+    addAndMakeVisible (canvas);
 
     titleLabel.setText ("RESOTONIC", juce::dontSendNotification);
     titleLabel.setFont (juce::Font (juce::FontOptions (26.0f).withStyle ("Bold")));
