@@ -51,8 +51,9 @@ private:
     enum Phase { phaseIdle, phaseAttack, phaseRelease };
 
     // BPM note divisions in beats, v0.5 order (largest -> smallest, must match
-    // the ids::rate choice list in Parameters.cpp; dotted divisions show a
-    // plain ASCII dot since v0.7 - FL renders U+00B7 as garbage):
+    // the ids::rate choice list in Parameters.cpp; the dotted entries are
+    // 1/1., 1/2., 1/4., 1/8., 1/16., 1/32. - v0.9 renders the dot as U+00B7
+    // again, built at runtime, indices unchanged):
     // 4/1 2/1 1/1 1/1. 1/2 1/2. 1/4 1/4. 1/8 1/8. 1/16 1/16. 1/32 1/32. 1/4T 1/8T 1/16T
     static constexpr float kRateBeats[17] =
     {
@@ -76,6 +77,7 @@ private:
     float aDepth   = 0.0f;                 // depth anti-click one-pole, tau 1.5 ms
     float aCtrl    = 0.0f;                 // 20 ms one-pole (drive/shape/makeup)
     float aFastAtt = 0.0f, aFastRel = 0.0f, aSlow = 0.0f;  // transient detector
+    float aRefUp   = 0.0f;                 // transient detector reference up-attack (15 ms)
     float dcR      = 0.0f;                 // 8 Hz DC blocker
     int   refractoryLen = 0, fallbackAfter = 0;
 
@@ -83,9 +85,20 @@ private:
     float envV = 0.0f, amtSm = 0.0f, driveGainSm = 1.0f, shapeSm = 0.3f, biasSm = 0.0f, makeupSm = 1.0f;
     int   phase = phaseIdle, attackLeft = 0;
 
-    // transient detector (kept warm regardless of the trigger mode)
+    // transient detector (kept warm regardless of the trigger mode).
+    // fastEnv: peak tracker (1 ms attack / 30 ms release); slowEnv: reference
+    // level of the peak envelope - asymmetric follower (15 ms up / 150 ms down)
+    // so a sustained tone sits at fast/slow ~ 1.0 and the Note-mode gate
+    // measures a genuine rise over the recent peak level
     float fastEnv = 0.0f, slowEnv = 0.0f, prevFast = 0.0f;
     int   samplesSinceNote = 1 << 30, refractory = 0;
+    // Note-mode fallback re-arm hysteresis: after a fallback trigger the
+    // detector stays disarmed until the peak envelope has settled back near
+    // its recent average (or a 400 ms timeout passes) - otherwise the still-
+    // ramping average re-classifies the transient's own tail as an onset and
+    // the spurious hit's refractory swallows the next real transient
+    bool  fbArmed = true;
+    float fbDisarmSec = 0.0f;
 
     // bpm phase (playhead) and free-running counter (no playhead)
     double    freePos = 0.0;

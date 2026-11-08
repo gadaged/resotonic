@@ -151,7 +151,6 @@ namespace ids
     constexpr const char* filterQ    = "filterQ";
 
     constexpr const char* target     = "target";     // Chord / Scale / Chromatic
-    constexpr const char* diatonic   = "diatonic";   // build chord intervals from the scale
 
     constexpr const char* allOct     = "allOct";     // harmonics = octave series (f, 2f, 4f, ...) - all notes
     constexpr const char* allOctRoot    = "allOctRoot";    // per-note octave-series toggles

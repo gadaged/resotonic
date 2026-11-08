@@ -96,12 +96,17 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     // v0.5: rebuilt largest -> smallest (feedback list reads top-down, 4/1 and
     // 2/1 lead). NOTE: indices shifted vs v0.4 - saved states and presets
     // written before v0.5 need a rate index remap.
-    // v0.7: dotted divisions use a plain ASCII dot - FL Studio renders the
-    // v0.6 middle dot (U+00B7) as garbage; the order / indices did not change.
+    // v0.9: dotted divisions show the middle dot again (v0.7 used a plain
+    // ASCII dot); the string is built at runtime from the codepoint so the
+    // source file's encoding can never corrupt the glyph. Order / indices
+    // unchanged.
+    const juce::String rateDot = juce::String::charToString ((juce::juce_wchar) 0x00B7);
+    auto dotted = [&rateDot] (const char* base) { return juce::String (base) + rateDot; };
     layout.add (std::make_unique<AudioParameterChoice> (
         ParameterID { ids::rate, 1 }, "Rate",
-        StringArray { "4/1", "2/1", "1/1", "1/1.", "1/2", "1/2.", "1/4", "1/4.",
-                      "1/8", "1/8.", "1/16", "1/16.", "1/32", "1/32.",
+        StringArray { "4/1", "2/1", "1/1", dotted ("1/1"), "1/2", dotted ("1/2"),
+                      "1/4", dotted ("1/4"), "1/8", dotted ("1/8"),
+                      "1/16", dotted ("1/16"), "1/32", dotted ("1/32"),
                       "1/4T", "1/8T", "1/16T" }, 8));
 
     addFloat (ids::attack,  "Attack",  NormalisableRange<float> (1.0f, 200.0f, 1.0f, 1.5f), 10.0f, FloatAttrs().withLabel (" ms"));
@@ -138,20 +143,20 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         ParameterID { ids::allOctSeventh, 1 }, "7th All Oct", false));
     layout.add (std::make_unique<AudioParameterBool> (
         ParameterID { ids::squashOn, 1 }, "Squash On", true));
+    // v0.9: default false - with crushMix 0 the stage is transparent anyway,
+    // but an enabled switch that does nothing audibly reads as a bug
     layout.add (std::make_unique<AudioParameterBool> (
-        ParameterID { ids::crushOn, 1 }, "Crush On", true));
+        ParameterID { ids::crushOn, 1 }, "Crush On", false));
 
     // v0.8 additions live at the end of the list: existing parameter indices
     // (and the saved-state / preset formats) must never shift
     // Target: which set the resonator slots cover - Chord (up to 4 notes with
     // per-note gain/fine/width), Scale (all degrees, shared root params) or
     // Chromatic (all 12 pitch classes, shared root params)
+    // v0.9: the diatonic toggle is gone - chord mode always uses the fixed
+    // chord template (follow mode still harmonises diatonically)
     layout.add (std::make_unique<AudioParameterChoice> (
         ParameterID { ids::target, 1 }, "Target", StringArray { "Chord", "Scale", "Chromatic" }, 0));
-    // Diatonic: build the chord intervals from the selected scale
-    // (d, d+2, d+4 [, d+6 for 7th chords]) instead of the fixed chord template
-    layout.add (std::make_unique<AudioParameterBool> (
-        ParameterID { ids::diatonic, 1 }, "Diatonic", false));
 
     return layout;
 }

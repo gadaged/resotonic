@@ -1,5 +1,5 @@
 # Offline audit of the factory presets (run: powershell -File preset_check.ps1).
-# Every Data/*.xml must carry exactly the 48 v0.8 parameter ids with values in
+# Every Data/*.xml must carry exactly the 47 v0.9 parameter ids with values in
 # the parameter ranges of createParameterLayout(). Exits 1 on any problem.
 
 $ErrorActionPreference = 'Stop'
@@ -18,7 +18,7 @@ $expected = @(
  'filterType','filterFreq','filterQ',
  'allOct','allOctRoot','allOctThird','allOctFifth','allOctSeventh',
  'squashOn','crushOn',
- 'target','diatonic')
+ 'target')
 
 $ranges = @{
  'root'=@(0,11); 'octave'=@(1,6); 'scale'=@(0,14); 'chord'=@(0,9); 'follow'=@(0,2)
@@ -33,7 +33,7 @@ $ranges = @{
  'filterType'=@(0,3); 'filterFreq'=@(20,20000); 'filterQ'=@(0.5,8)
  'allOct'=@(0,1); 'allOctRoot'=@(0,1); 'allOctThird'=@(0,1); 'allOctFifth'=@(0,1); 'allOctSeventh'=@(0,1)
  'squashOn'=@(0,1); 'crushOn'=@(0,1)
- 'target'=@(0,2); 'diatonic'=@(0,1) }
+ 'target'=@(0,2) }
 
 $fail = 0
 $files = Get-ChildItem $dataDir -Filter '*.xml' | Sort-Object Name

@@ -14,15 +14,22 @@
 // v0.7: negative-gain notches (invert removed), per-note allOct layout,
 // bias curve asymmetry, and audio-follow v3 on a chord mixture
 // (98+147+196 Hz: no subharmonic lock, stable pc);
-// v0.8: slotted ControlSnapshot (12 slots), Target = Scale / Chromatic
-// (harmonics cap 40-band budget: scale <= 5, chromatic 3), follow ignored
-// outside Chord target, 48 parameters (target + diatonic), and the legacy
-// chord=9 -> diatonic state migration through setStateInformation.
+// v0.8: slotted ControlSnapshot (12 slots), Target = Scale / Chromatic, follow
+// ignored outside Chord target, and the legacy chord=9 state migration through
+// setStateInformation;
+// v0.9: diatonic toggle removed (47 parameters, migration chord 9 -> chord 0),
+// full harmonics budget (kMaxBands = 120: scale/chromatic cap 10, worst case
+// 120 active biquads x 2 channels - realtime checked), Note-mode transient
+// fallback with re-arm hysteresis (retrigs on every 250 ms transient, single
+// trigger on a steady tone), audio-follow octave hysteresis (30-cent octave
+// candidates need 2x confidence + 5 confirmations, changed pc pinned 300 ms).
 // Built standalone with cl + JUCE sources; NOT part of the plugin CMake.
 
 #include <cmath>
+#include <chrono>
 #include <cstdio>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "../Source/PluginProcessor.h"
@@ -616,16 +623,17 @@ int main()
         TonalResonatorAudioProcessor proc;
         proc.prepareToPlay (kFs, kBlock);
 
-        // v0.8 contract: 48 parameters - target + diatonic appended at the end,
-        // all v0.7 ids unchanged
-        report ("parameter count == 48 (v0.8)",
-                proc.getParameters().size() == 48,
+        // v0.9 contract: 47 parameters - target appended at the end, diatonic
+        // removed, all other v0.7 ids unchanged
+        report ("parameter count == 47 (v0.9)",
+                proc.getParameters().size() == 47,
                 "count=" + std::to_string (proc.getParameters().size()));
-        report ("ids: invert gone, target + diatonic present",
+        report ("ids: invert + diatonic gone, target present",
                 proc.apvts.getParameter ("invert") == nullptr
-                    && proc.apvts.getParameter (tr::ids::target) != nullptr
-                    && proc.apvts.getParameter (tr::ids::diatonic) != nullptr,
-                "invert=" + std::string (proc.apvts.getParameter ("invert") == nullptr ? "null" : "PRESENT"));
+                    && proc.apvts.getParameter ("diatonic") == nullptr
+                    && proc.apvts.getParameter (tr::ids::target) != nullptr,
+                "invert=" + std::string (proc.apvts.getParameter ("invert") == nullptr ? "null" : "PRESENT")
+                    + ", diatonic=" + std::string (proc.apvts.getParameter ("diatonic") == nullptr ? "null" : "PRESENT"));
 
         // host-less parameter set: normalised value via the parameter's range
         auto setChoice = [&proc] (const char* id, float rawIndex)
@@ -702,8 +710,8 @@ int main()
                     "before=" + std::to_string (idleBefore) + ", after=" + std::to_string (idleAfter));
         }
 
-        // v0.8 migration: a state carrying the legacy chord=9 ("Scale" chord
-        // type) must load as chord=0 + diatonic=1; a normal state passes
+        // v0.8 migration kept in v0.9: a state carrying the legacy chord=9
+        // ("Scale" chord type) must load as chord=0; a normal state passes
         // through untouched (roundtrip through the real processor)
         {
             auto setIdx = [] (TonalResonatorAudioProcessor& p, const char* id, float rawIndex)
@@ -719,10 +727,9 @@ int main()
             procM.getStateInformation (mb);          // state now carries chord=9
             procM.setStateInformation (mb.getData(), (int) mb.getSize());
             const float chordM = procM.apvts.getRawParameterValue ("chord")->load();
-            const float diaM   = procM.apvts.getRawParameterValue (tr::ids::diatonic)->load();
-            report ("migration: legacy chord 9 -> chord 0 + diatonic 1",
-                    chordM == 0.0f && diaM == 1.0f,
-                    "chord=" + num (chordM, 4) + ", diatonic=" + num (diaM, 4));
+            report ("migration: legacy chord 9 -> chord 0",
+                    chordM == 0.0f,
+                    "chord=" + num (chordM, 4));
 
             TonalResonatorAudioProcessor procM2;
             procM2.prepareToPlay (kFs, kBlock);
@@ -731,10 +738,9 @@ int main()
             procM2.getStateInformation (mb2);
             procM2.setStateInformation (mb2.getData(), (int) mb2.getSize());
             const float chordM2 = procM2.apvts.getRawParameterValue ("chord")->load();
-            const float diaM2   = procM2.apvts.getRawParameterValue (tr::ids::diatonic)->load();
-            report ("migration: chord 7 state loads unchanged (diatonic 0)",
-                    chordM2 == 7.0f && diaM2 == 0.0f,
-                    "chord=" + num (chordM2, 4) + ", diatonic=" + num (diaM2, 4));
+            report ("migration: chord 7 state loads unchanged",
+                    chordM2 == 7.0f,
+                    "chord=" + num (chordM2, 4));
         }
 
         report ("no NaN in processor output", ! hasNaN (std::vector<float> (
@@ -788,11 +794,12 @@ int main()
     }
 
     // --- case K: TARGET = Scale (v0.8): the slots are ALL degrees of the
-    // selected scale, sharing gainRoot/fineRoot; harmonics are capped by the
-    // 40-band budget (kMaxNotes * kMaxHarmonics / numSlots = 5 for 7 slots).
-    // Driven through the real processor, verified via the published snapshot. ---
+    // selected scale, sharing gainRoot/fineRoot. v0.9: the harmonics budget
+    // is the full band pool (kMaxBands / numSlots = 120 / 7), so harmonics 10
+    // stays 10 (70 active bands). Driven through the real processor, verified
+    // via the published snapshot. ---
     {
-        std::printf ("\nCase K: target Scale (Natural Minor, root C, octave 3) -> 7 slots C3..Bb3, harmonics <= 5\n");
+        std::printf ("\nCase K: target Scale (Natural Minor, root C, octave 3) -> 7 slots C3..Bb3, harmonics 10 kept\n");
         TonalResonatorAudioProcessor proc;
         proc.prepareToPlay (kFs, kBlock);
 
@@ -804,6 +811,7 @@ int main()
         setParam ("scale", 1.0f);      // Natural Minor
         setParam ("target", 1.0f);     // Scale
         setParam ("gainRoot", 6.0f);   // lift the bands above the activity gate
+        setParam ("harmonics", 10.0f); // the knob must survive the budget cap
 
         juce::AudioBuffer<float> buf (2, kBlock);
         buf.clear();
@@ -815,16 +823,14 @@ int main()
         const bool got = proc.getSnapshotPublisher().read (snap);
 
         // 7 slot fundamentals = the Natural Minor degrees C3 D3 Eb3 F3 G3 Ab3 Bb3
-        bool freqsOk = got, activesOk = got, quietOk = got;
+        bool freqsOk = got, activesOk = got;
         std::string detail;
         for (int s = 0; s < 7; ++s)
         {
             const float expected = (float) tr::midiToFreq (48.0 + tr::degreeToSemitone (1, s));
             freqsOk = freqsOk && std::abs (snap.bands[s * kMaxHarmonics].freq - expected) <= 3.0f;
-            for (int h = 0; h < 5; ++h)              // harmonics 1..5: active (6 dB)
+            for (int h = 0; h < kMaxHarmonics; ++h)  // harmonics 1..10: all active (6 dB)
                 activesOk = activesOk && snap.bands[s * kMaxHarmonics + h].active;
-            for (int h = 5; h < kMaxHarmonics; ++h)  // harmonics 6..10: capped off
-                quietOk = quietOk && ! snap.bands[s * kMaxHarmonics + h].active;
             detail += (s ? ", " : "") + num (snap.bands[s * kMaxHarmonics].freq, 6);
         }
         // slots beyond the layout must publish silence (7 slots, not 12)
@@ -835,10 +841,8 @@ int main()
                                             && snap.bands[s * kMaxHarmonics + h].freq == 0.0f;
 
         report ("Scale: 7 fundamentals C-D-Eb-F-G-Ab-Bb (+/-3 Hz)", freqsOk, detail);
-        report ("Scale: 5 active bands per slot (numHarmonics capped at 5)", activesOk,
-                "h=1..5 active per slot (gainRoot 6 dB)");
-        report ("Scale: bands h=6..10 inactive per slot (cap holds)", quietOk,
-                "all 7 x 5 upper bands inactive");
+        report ("Scale: 10 active bands per slot (budget 120/7 keeps the knob)", activesOk,
+                "h=1..10 active per slot (gainRoot 6 dB)");
         report ("Scale: slots 8..12 publish silence (no phantom slots)", beyondSilent,
                 "bands 70..119 all zero/inactive");
 
@@ -855,10 +859,12 @@ int main()
         report ("Scale: noteFreqs[0..3] mirror the first 4 slots", noteFreqsOk, nfDetail);
     }
 
-    // --- case L: TARGET = Chromatic (v0.8): 12 slots (semitones 0..11), the
-    // harmonics cap tightens to 3 per slot (40 / 12) ---
+    // --- case L: TARGET = Chromatic (v0.8): 12 slots (semitones 0..11).
+    // v0.9: the harmonics budget is the full band pool (120 / 12 = 10), so
+    // the worst case runs 120 active biquads x 2 channels - asserted to sit
+    // well inside realtime with a wall-clock measurement. ---
     {
-        std::printf ("\nCase L: target Chromatic (root C, octave 3) -> 12 slots C3..B3, harmonics <= 3\n");
+        std::printf ("\nCase L: target Chromatic (root C, octave 3) -> 12 slots C3..B3, harmonics 10 (120 bands, realtime check)\n");
         TonalResonatorAudioProcessor proc;
         proc.prepareToPlay (kFs, kBlock);
 
@@ -869,6 +875,7 @@ int main()
         };
         setParam ("target", 2.0f);     // Chromatic
         setParam ("gainRoot", 6.0f);
+        setParam ("harmonics", 10.0f);
 
         juce::AudioBuffer<float> buf (2, kBlock);
         buf.clear();
@@ -879,24 +886,38 @@ int main()
         Snapshot snap;
         const bool got = proc.getSnapshotPublisher().read (snap);
 
-        bool freqsOk = got, activesOk = got, quietOk = got;
+        bool freqsOk = got, activesOk = got;
         std::string detail;
+        int activeBands = 0;
         for (int s = 0; s < 12; ++s)
         {
             const float expected = (float) tr::midiToFreq (48.0 + s);
             freqsOk = freqsOk && std::abs (snap.bands[s * kMaxHarmonics].freq - expected) <= 3.0f;
-            for (int h = 0; h < 3; ++h)              // harmonics 1..3: active
+            for (int h = 0; h < kMaxHarmonics; ++h)  // harmonics 1..10: all active
+            {
                 activesOk = activesOk && snap.bands[s * kMaxHarmonics + h].active;
-            for (int h = 3; h < kMaxHarmonics; ++h)  // harmonics 4..10: capped off
-                quietOk = quietOk && ! snap.bands[s * kMaxHarmonics + h].active;
+                if (snap.bands[s * kMaxHarmonics + h].active)
+                    ++activeBands;
+            }
             detail += (s ? ", " : "") + num (snap.bands[s * kMaxHarmonics].freq, 6);
         }
 
         report ("Chromatic: 12 fundamentals 130.8..246.9 Hz (+/-3)", freqsOk, detail);
-        report ("Chromatic: 3 active bands per slot (numHarmonics capped at 3)", activesOk,
-                "h=1..3 active per slot");
-        report ("Chromatic: bands h=4..10 inactive per slot (cap holds)", quietOk,
-                "all 12 x 7 upper bands inactive");
+        report ("Chromatic: 10 active bands per slot (120-band worst case)", activesOk,
+                "h=1..10 active per slot, activeBands=" + std::to_string (activeBands));
+
+        // realtime headroom: 2 s of silence through the full chain (the active
+        // band list is gain-driven, so silence still exercises all 120 bands)
+        const int cpuBlocks = (int) (2.0 * kFs / kBlock);
+        const auto t0 = std::chrono::steady_clock::now();
+        for (int b = 0; b < cpuBlocks; ++b)
+            proc.processBlock (buf, midi);
+        const double elapsedSec = std::chrono::duration<double> (
+            std::chrono::steady_clock::now() - t0).count();
+        report ("120 active bands run inside realtime (< 50% CPU)",
+                elapsedSec < 1.0,
+                num (elapsedSec, 3) + " s wall clock for 2.000 s audio ("
+                    + num (100.0 * elapsedSec / 2.0, 2) + "%)");
     }
 
     // --- case M: follow input is IGNORED outside the Chord target (v0.8):
@@ -933,6 +954,139 @@ int main()
                 "pc={" + std::to_string (pcM[0]) + "," + std::to_string (pcM[1]) + ","
                     + std::to_string (pcM[2]) + "," + std::to_string (pcM[3]) + "}"
                     + " (chord-follow would be {0,4,7})");
+    }
+
+    // --- case N: Note-mode transient fallback (v0.9): sync = Note with NO
+    // MIDI at all. The pump must retrigger on every amplitude transient of
+    // the material (~8 in 2 s at 250 ms spacing) and must NOT pump a steady
+    // tone (exactly the single onset retrig). v0.8 baseline failed both: the
+    // sustained tone double-triggered at the onset and the spurious hit's
+    // refractory swallowed the following real transients. ---
+    {
+        std::printf ("\nCase N: sync Note, no MIDI: 8 retrigs on 250 ms transients, 1 on a steady tone\n");
+        const int n = 96000;   // 2 s
+
+        // burst train: 2 ms attack to 0.5, exp decay tau 50 ms, every 250 ms
+        std::vector<float> bursts ((size_t) n, 0.0f);
+        for (int i = 0; i < n; ++i)
+        {
+            const double t  = (double) i / kFs;
+            const double tb = std::fmod (t, 0.25);
+            const double env = tb < 0.002 ? (tb / 0.002) : std::exp (-((tb - 0.002) / 0.050));
+            bursts[(size_t) i] = (float) (kAmp * env * std::sin (
+                juce::MathConstants<double>::twoPi * kSineHz * t));
+        }
+        // steady tone (the v0.8 false-pump regression)
+        std::vector<float> steady ((size_t) n, 0.0f);
+        for (int i = 0; i < n; ++i)
+            steady[(size_t) i] = (float) (kAmp * std::sin (
+                juce::MathConstants<double>::twoPi * kSineHz * (double) i / kFs));
+
+        // env-based retrig counter with hysteresis: armed below 0.3, one
+        // retrig per rise past 0.6 (the value the SquashMeters.env exposes)
+        auto countRetrigs = [n] (const std::vector<float>& input, bool midiOnFirstBlock,
+                                 std::vector<double>& times)
+        {
+            SquashEngine squash;
+            squash.prepare (kFs, kBlock);
+            squash.setParams (6.0f, 18.0f, 1.0f, 0.0f, 0.0f, /*sync=*/ 2, /*rate=*/ 8,
+                              10.0f, 150.0f, /*on=*/ true);
+            juce::AudioBuffer<float> buf (1, kBlock);
+            bool armed = true;
+            int count = 0;
+            for (int start = 0; start < n; start += kBlock)
+            {
+                const int chunk = juce::jmin (kBlock, n - start);
+                buf.copyFrom (0, 0, input.data() + start, chunk);
+                squash.process (buf, midiOnFirstBlock && start == 0, 120.0, 0.0, false);
+                const float env = squash.env.load (std::memory_order_relaxed);
+                if (armed && env > 0.6f)
+                {
+                    times.push_back ((double) start / kFs * 1000.0);
+                    ++count;
+                    armed = false;
+                }
+                else if (! armed && env < 0.3f)
+                    armed = true;
+            }
+            return count;
+        };
+
+        std::vector<double> times;
+        const int burstCount = countRetrigs (bursts, false, times);
+        bool onsetsOk = burstCount == 8;
+        std::string onsetDetail = "count=" + std::to_string (burstCount) + " at";
+        for (size_t k = 0; k < times.size(); ++k)
+        {
+            onsetDetail += " " + num (times[k], 4);
+            onsetsOk = onsetsOk && std::abs (times[k] - 250.0 * (double) k) <= 60.0;
+        }
+        onsetDetail += " ms";
+        report ("Note mode: retrigs on every 250 ms transient (8, on-grid)", onsetsOk, onsetDetail);
+
+        times.clear();
+        const int steadyCount = countRetrigs (steady, false, times);
+        report ("Note mode: steady tone retrigs exactly once (onset only)",
+                steadyCount == 1,
+                "count=" + std::to_string (steadyCount)
+                    + (times.empty() ? std::string() : ", first at " + num (times[0], 4) + " ms"));
+
+        // MIDI note-on still retrigs (once), and the fallback stays quiet for
+        // the following 2 s of steady tone (samplesSinceNote gate)
+        times.clear();
+        const int midiCount = countRetrigs (steady, true, times);
+        report ("Note mode: MIDI note-on retrigs once, fallback then silent",
+                midiCount == 1,
+                "count=" + std::to_string (midiCount));
+    }
+
+    // --- case O: audio-follow octave hysteresis (v0.9): a half/double-
+    // frequency reading (within +/- 30 cents) needs 2x the confidence of the
+    // current lock AND 5 consecutive confirmations, otherwise the lock is
+    // held; a freshly changed pc is pinned for >= 300 ms. A pure-sine octave
+    // partner reads confidence ~1.0 exactly like the lock, so the held note
+    // NEVER flickers - while a real non-octave note change still tracks. ---
+    {
+        std::printf ("\nCase O: octave hysteresis: 220 Hz 1 s -> quiet 440 Hz 1 s (hold) -> 330 Hz 0.7 s (tracks)\n");
+        PitchFollowEngine pf;
+        pf.prepare (kFs, kBlock);
+        juce::AudioBuffer<float> buf (1, kBlock);
+
+        long long absSample = 0;
+        auto feed = [&] (double hz, float amp, int numSamples)
+        {
+            for (int start = 0; start < numSamples; start += kBlock)
+            {
+                const int chunk = juce::jmin (kBlock, numSamples - start);
+                for (int i = 0; i < chunk; ++i)
+                    buf.getWritePointer (0)[i] = (float) (amp * std::sin (
+                        juce::MathConstants<double>::twoPi * hz
+                            * (double) (absSample + i) / kFs));
+                pf.process (buf.getReadPointer (0), chunk);
+                absSample += chunk;
+            }
+        };
+
+        feed (220.0, kAmp, 48000);                     // 1 s: lock A4
+        const int pcA = pf.getPitchClass();
+        const double hzA = pf.getDetectedHz();
+        report ("220 Hz locks to pc 9 (A) at ~220 Hz",
+                pcA == 9 && std::abs (hzA - 220.0) <= 6.0,
+                "pc=" + std::to_string (pcA) + ", f0=" + num (hzA, 6) + " Hz");
+
+        feed (440.0, 0.2f, 48000);                     // 1 s: quieter exact octave
+        const int pcOct = pf.getPitchClass();
+        const double hzOct = pf.getDetectedHz();
+        report ("quiet exact octave (440 Hz) held at 220 Hz",
+                pcOct == 9 && std::abs (hzOct - 220.0) <= 6.0,
+                "pc=" + std::to_string (pcOct) + ", f0=" + num (hzOct, 6) + " Hz");
+
+        feed (330.0, kAmp, 33600);                     // 0.7 s: E4 - a real change
+        const int pcE = pf.getPitchClass();
+        const double hzE = pf.getDetectedHz();
+        report ("non-octave change (330 Hz) still tracks",
+                pcE == 4 && std::abs (hzE - 330.0) <= 6.0,
+                "pc=" + std::to_string (pcE) + ", f0=" + num (hzE, 6) + " Hz");
     }
 
     std::printf ("\n%s (%d failure(s))\n", g_failures == 0 ? "ALL PASS" : "FAILURES PRESENT", g_failures);

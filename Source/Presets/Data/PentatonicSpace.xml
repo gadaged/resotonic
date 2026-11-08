@@ -1,4 +1,4 @@
-<PARAMS version="0.8.0">
+<PARAMS version="0.9.0">
   <PARAM id="root" value="0"/>
   <PARAM id="octave" value="3"/>
   <PARAM id="scale" value="11"/>
@@ -44,7 +44,6 @@
   <PARAM id="allOctFifth" value="0"/>
   <PARAM id="allOctSeventh" value="0"/>
   <PARAM id="squashOn" value="1"/>
-  <PARAM id="crushOn" value="1"/>
+  <PARAM id="crushOn" value="0"/>
   <PARAM id="target" value="0"/>
-  <PARAM id="diatonic" value="0"/>
 </PARAMS>

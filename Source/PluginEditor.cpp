@@ -28,8 +28,6 @@ namespace
 
     // NOTES knob parameter IDs per role column (root / 3rd / 5th / 7th)
     constexpr const char* gainIds[4]  = { tr::ids::gainRoot,  tr::ids::gainThird,  tr::ids::gainFifth,  tr::ids::gainSeventh };
-    constexpr const char* fineIds[4]  = { tr::ids::fineRoot,  tr::ids::fineThird,  tr::ids::fineFifth,  tr::ids::fineSeventh };
-    constexpr const char* widthIds[4] = { tr::ids::widthRoot, tr::ids::widthThird, tr::ids::widthFifth, tr::ids::widthSeventh };
     constexpr const char* allOctNoteIds[4] = { tr::ids::allOctRoot, tr::ids::allOctThird, tr::ids::allOctFifth, tr::ids::allOctSeventh };
 
     constexpr const char* roleNames[4]   = { "ROOT", "3RD", "5TH", "7TH" };
@@ -37,8 +35,6 @@ namespace
     // Per-note "AO" LED toggle: "AO" caption (11 px) + gap + 34 px pill + gap.
     constexpr int aoToggleWidth  = 53;
     constexpr int aoToggleHeight = 13;
-    // "DIATONIC" caption (8 glyphs * 6 px - 1) + gap + 34 px pill.
-    constexpr int diatonicPillWidth = 47 + 4 + 34;
 
     // Free-resize limits: 0.75x..2.5x of the fixed design size.
     constexpr int minWindowW = 720,  minWindowH = 480;
@@ -111,16 +107,11 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
     canvas.addAndMakeVisible (scaleBox);
 
     // Interval templates only (indices 0..8): the diatonic "Scale" entry
-    // (parameter index 9) is replaced by the DIATONIC toggle, so the combo
-    // simply does not list it. Combo item indices still match the parameter
-    // indices for every entry that is shown.
+    // (parameter index 9) is not selectable from the UI. Combo item indices
+    // still match the parameter indices for every entry that is shown.
     for (int i = 0; i < tr::kNumChords - 1; ++i)
         chordBox.addItem (tr::kChords[i].name, i + 1);
     canvas.addAndMakeVisible (chordBox);
-
-    diatonicButton.setButtonText ("DIATONIC");
-    diatonicButton.getProperties().set ("trLed", 1);
-    canvas.addAndMakeVisible (diatonicButton);
 
     fillComboFromParameter (syncBox, tr::ids::sync);
     canvas.addAndMakeVisible (syncBox);
@@ -146,7 +137,7 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
     followHintLabel.setVisible (false);
     canvas.addAndMakeVisible (followHintLabel);
 
-    notesHintLabel.setText ("TARGET SCALE/CHROMATIC: global gain = ROOT knob, follow off",
+    notesHintLabel.setText ("target: scale/chromatic - global gain = ROOT",
                             juce::dontSendNotification);
     notesHintLabel.setFont (juce::Font (juce::FontOptions (9.0f)));
     notesHintLabel.setColour (juce::Label::textColourId, juce::Colour (trgui::faint));
@@ -155,20 +146,9 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
     notesHintLabel.setVisible (false);
     canvas.addAndMakeVisible (notesHintLabel);
 
-    // Role select buttons: editor-local radio group (no parameter), styled by
-    // the LnF via the "trRoleSelect" property; the panel below follows.
-    for (int i = 0; i < 4; ++i)
-    {
-        roleButtons[i].setButtonText (roleNames[i]);
-        roleButtons[i].setClickingTogglesState (true);
-        roleButtons[i].setRadioGroupId (1);
-        roleButtons[i].getProperties().set ("trRoleSelect", 1);
-        roleButtons[i].getProperties().set ("trRoleColour", (int) tr::kRoleColours[i]);
-        roleButtons[i].onClick = [this, i] { selectRole (i); };
-        canvas.addAndMakeVisible (roleButtons[i]);
-    }
-    roleButtons[0].setToggleState (true, juce::dontSendNotification);
-
+    // NOTES grid: one role caption over one GAIN knob (M) and one "AO" LED per
+    // column. No role selector: all four columns are visible and attached at
+    // once; enable state (7th chords / non-chord targets) is updateNotesEnableState.
     for (int i = 0; i < 4; ++i)
     {
         roleHeader[i].setText (roleNames[i], juce::dontSendNotification);
@@ -180,18 +160,12 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
 
         gainKnobs[i].attach (processorRef.apvts, gainIds[i]);
         gainKnobs[i].setTextSuffix (" dB");
-        fineKnobs[i].attach (processorRef.apvts, fineIds[i]);
-        fineKnobs[i].setTextSuffix (" ct");
-        widthKnobs[i].attach (processorRef.apvts, widthIds[i]);
         canvas.addAndMakeVisible (gainKnobs[i]);
-        canvas.addAndMakeVisible (fineKnobs[i]);
-        canvas.addAndMakeVisible (widthKnobs[i]);
 
         allOctNoteButtons[i].setButtonText ("AO");
         allOctNoteButtons[i].getProperties().set ("trLed", 1);
         canvas.addAndMakeVisible (allOctNoteButtons[i]);
     }
-    updateRolePanel();   // only the selected role's FINE/SPREAD/AO stack is visible
 
     canvas.addAndMakeVisible (overtonesKnob);
     overtonesKnob.attach (processorRef.apvts, tr::ids::overtones);
@@ -288,7 +262,6 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
     filterTypeAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (processorRef.apvts, tr::ids::filterType, filterTypeBox);
     followAttachment     = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (processorRef.apvts, tr::ids::follow,     followBox);
     allOctAttachment     = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>   (processorRef.apvts, tr::ids::allOct,     allOctButton);
-    diatonicAttachment   = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>   (processorRef.apvts, tr::ids::diatonic,   diatonicButton);
     for (int i = 0; i < 4; ++i)
         allOctNoteAttachments[i] = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processorRef.apvts, allOctNoteIds[i], allOctNoteButtons[i]);
     squashOnAttachment   = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>   (processorRef.apvts, tr::ids::squashOn,   squashOnButton);
@@ -299,9 +272,8 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
     chordParam    = processorRef.apvts.getRawParameterValue (tr::ids::chord);
     followParam   = processorRef.apvts.getRawParameterValue (tr::ids::follow);
     targetParam   = processorRef.apvts.getRawParameterValue (tr::ids::target);
-    diatonicParam = processorRef.apvts.getRawParameterValue (tr::ids::diatonic);
     jassert (syncParam != nullptr && chordParam != nullptr && followParam != nullptr
-             && targetParam != nullptr && diatonicParam != nullptr);
+             && targetParam != nullptr);
 
     // Free editor resize: the corner grip uses its own constrainer, the host
     // gets the same limits via setResizeLimits. resized() maps the fixed
@@ -358,39 +330,33 @@ void TonalResonatorAudioProcessorEditor::applyTargetEnableState()
     lastTarget = target;
     const bool chordTarget = target == 0;
 
-    // Chord source (and the chord/diatonic controls) only act in the Chord
-    // target: dim them and hide the live follow info otherwise.
+    // Chord source (and the chord template) only act in the Chord target: dim
+    // them and hide the live follow info otherwise. The NOTES columns follow
+    // in updateNotesEnableState.
     followBox.setEnabled (chordTarget);
     followLabel.setColour (juce::Label::textColourId,
                            juce::Colour (chordTarget ? trgui::muted : trgui::faint));
     followLabel.repaint();
     chordBox.setEnabled (chordTarget);
-    diatonicButton.setEnabled (chordTarget);
     followInfoView.setVisible (chordTarget);
-
-    // Other targets are driven by the shared ROOT controls - show that stack.
-    if (! chordTarget && selectedRole != 0)
-        selectRole (0);
 }
 
 void TonalResonatorAudioProcessorEditor::updateScaleEnableState()
 {
-    // The scale combo participates via diatonic chords, MIDI/audio follow, or
-    // directly in the Scale/Chromatic targets.
+    // The scale combo participates via MIDI/audio follow, or directly in the
+    // Scale/Chromatic targets.
     const bool chordTarget = isChordTarget (targetParam);
-    const bool diatonicOn = diatonicParam != nullptr
-        && juce::roundToInt (diatonicParam->load (std::memory_order_relaxed)) != 0;
     const int followIdx = followParam == nullptr ? 0
         : juce::roundToInt (followParam->load (std::memory_order_relaxed));
-    scaleBox.setEnabled (! chordTarget || diatonicOn || followIdx > 0);
+    scaleBox.setEnabled (! chordTarget || followIdx > 0);
 }
 
 void TonalResonatorAudioProcessorEditor::updateNotesEnableState()
 {
-    // The 7th column only participates on 7th chords (kChords numNotes == 4);
-    // triads leave it dimmed and disabled. In Scale/Chromatic targets all
-    // per-note controls dim, but the shared ROOT gain/fine stay live (those
-    // slots share gainRoot/fineRoot and use the global width).
+    // The 7TH column only participates on 7th chords (kChords numNotes == 4);
+    // triads leave it dimmed and disabled. Non-chord targets dim ALL four
+    // columns (their slots share gainRoot, edited via automation / the host -
+    // the hint line below the grid says so).
     const bool chordTarget = isChordTarget (targetParam);
     const int chord = chordParam == nullptr ? 0
         : juce::jlimit (0, tr::kNumChords - 1,
@@ -402,18 +368,15 @@ void TonalResonatorAudioProcessorEditor::updateNotesEnableState()
     seventhColumnOn = seventhOn;
 
     notesHintLabel.setVisible (! chordTarget);
-    roleHeader[3].setColour (juce::Label::textColourId,
-                             juce::Colour ((chordTarget && seventhOn) ? tr::kRoleColours[3] : trgui::faint));
-    roleHeader[3].repaint();
 
     for (int i = 0; i < 4; ++i)
     {
-        const bool chordOnly = chordTarget && (i != 3 || seventhOn);
-        gainKnobs[i].setEnabled (chordOnly || i == 0);
-        fineKnobs[i].setEnabled (chordOnly || i == 0);
-        widthKnobs[i].setEnabled (chordOnly);
-        allOctNoteButtons[i].setEnabled (chordOnly);
-        roleButtons[i].setEnabled (chordOnly);
+        const bool enabled = chordTarget && (i != 3 || seventhOn);
+        gainKnobs[i].setEnabled (enabled);
+        allOctNoteButtons[i].setEnabled (enabled);
+        roleHeader[i].setColour (juce::Label::textColourId,
+                                 juce::Colour (enabled ? tr::kRoleColours[i] : trgui::faint));
+        roleHeader[i].repaint();
     }
 }
 
@@ -441,27 +404,6 @@ void TonalResonatorAudioProcessorEditor::updateFollowHint()
     followHintLabel.setVisible (hint != 0);
 }
 
-void TonalResonatorAudioProcessorEditor::selectRole (int role)
-{
-    selectedRole = juce::jlimit (0, tr::kMaxNotes - 1, role);
-    for (int i = 0; i < 4; ++i)
-        roleButtons[i].setToggleState (i == selectedRole, juce::dontSendNotification);
-    updateRolePanel();
-}
-
-void TonalResonatorAudioProcessorEditor::updateRolePanel()
-{
-    // All four FINE/SPREAD/AO stacks share one panel position; only the
-    // selected role's stack is visible (all stay attached to their parameters).
-    for (int i = 0; i < 4; ++i)
-    {
-        const bool visible = i == selectedRole;
-        fineKnobs[i].setVisible (visible);
-        widthKnobs[i].setVisible (visible);
-        allOctNoteButtons[i].setVisible (visible);
-    }
-}
-
 void TonalResonatorAudioProcessorEditor::syncPresetSelection()
 {
     // Never touch the combo while its menu is open (the sync would fight the
@@ -482,20 +424,16 @@ void TonalResonatorAudioProcessorEditor::setTooltips()
 
     keyBox.setTooltip ("Key: root note of the scale");
     targetBox.setTooltip ("Target: Chord = four chord slots; Scale / Chromatic = notes built from the scale");
-    scaleBox.setTooltip ("Scale: source scale for diatonic chords, Scale/Chromatic targets and follow");
+    scaleBox.setTooltip ("Scale: source scale for Scale/Chromatic targets and follow");
     chordBox.setTooltip ("Chord: interval template for the root / 3rd / 5th / 7th slots");
-    diatonicButton.setTooltip ("build chord intervals from the selected scale");
     octaveKnob.setTooltip ("Octave: transposes all resonator frequencies");
     followBox.setTooltip ("Chord Source: Off = chord knob; MIDI = follow incoming notes; Audio = follow input pitch");
 
     for (int i = 0; i < 4; ++i)
     {
         const auto roleName = juce::String (roleNames[i]);
-        gainKnobs[i].setTooltip (roleName + " gain: level of the slot");
-        fineKnobs[i].setTooltip (roleName + " fine: detune in cents");
-        widthKnobs[i].setTooltip (roleName + " spread: resonator bandwidth multiplier");
+        gainKnobs[i].setTooltip (roleName + " gain: level of the slot (fine/spread: drag the node on the spectrum)");
         allOctNoteButtons[i].setTooltip (roleName + " all octaves: harmonics = octave series (f, 2f, 4f...)");
-        roleButtons[i].setTooltip ("Select the " + roleName + " note for the panel below");
     }
 
     overtonesKnob.setTooltip ("Overtones: level offset of the harmonic series");
@@ -586,8 +524,8 @@ void TonalResonatorAudioProcessorEditor::resized()
 
     const auto sections = getSectionLayout();
 
-    // HARMONY (row 1): key + target, scale, chord + diatonic, then the octave
-    // knob with the chord source column and the context hint line.
+    // HARMONY (row 1): key + target, scale, chord, then the octave knob with
+    // the chord source column and the context hint line.
     {
         auto a = sections[0].bounds.reduced (6).withTrimmedTop (TonalLookAndFeel::sectionTitleHeight);
 
@@ -599,9 +537,7 @@ void TonalResonatorAudioProcessorEditor::resized()
         scaleBox.setBounds (a.removeFromTop (18));       a.removeFromTop (1);
 
         auto chordRow = a.removeFromTop (18);            a.removeFromTop (2);
-        chordBox.setBounds (chordRow.removeFromLeft (chordRow.getWidth() - diatonicPillWidth - 4));
-        chordRow.removeFromLeft (4);
-        diatonicButton.setBounds (chordRow.withSizeKeepingCentre (diatonicPillWidth, aoToggleHeight));
+        chordBox.setBounds (chordRow);
 
         auto bottom = a;
         followHintLabel.setBounds (bottom.removeFromBottom (23));
@@ -613,37 +549,34 @@ void TonalResonatorAudioProcessorEditor::resized()
         followInfoView.setBounds (bottom.removeFromTop (18));
     }
 
-    // NOTES (row 1): role headers over 4 GAIN knobs, the role select buttons,
-    // the selected-note panel (FINE / SPREAD / AO of one role) and the
-    // non-chord-target hint line.
+    // NOTES (row 1): four equal columns - role caption, GAIN knob (M) and the
+    // "AO" LED under it. Non-chord targets dim every column and show the
+    // one-line hint at the bottom.
     {
         auto a = sections[1].bounds.reduced (6).withTrimmedTop (TonalLookAndFeel::sectionTitleHeight);
-        auto headerRow = a.removeFromTop (10);
-        a.removeFromTop (2);
+        notesHintLabel.setBounds (a.removeFromBottom (10));
+        a.removeFromBottom (2);
+
+        constexpr int headerH = 10;   // role caption row
+        constexpr int knobH   = 76;   // Knob M: dial 48 + value 12 + caption 9
+        constexpr int ledH    = 14;   // "AO" LED row
+        constexpr int gapH    = 3;
+        const int blockH = headerH + gapH + knobH + gapH + ledH;
+        auto block = a.withSizeKeepingCentre (a.getWidth(), blockH);
+
+        auto headerRow = block.removeFromTop (headerH);
+        block.removeFromTop (gapH);
+        auto knobRow = block.removeFromTop (knobH);
+        block.removeFromTop (gapH);
+        auto ledRow = block;
+
         const int colW = a.getWidth() / 4;
         for (int i = 0; i < 4; ++i)
-            roleHeader[i].setBounds (headerRow.removeFromLeft (colW));
-        for (int i = 0; i < 4; ++i)
-            gainKnobs[i].setBounds (a.removeFromTop (50));
-        a.removeFromTop (3);
-        auto buttonRow = a.removeFromTop (16);
-        for (int i = 0; i < 4; ++i)
-            roleButtons[i].setBounds (buttonRow.removeFromLeft (colW).withSizeKeepingCentre (56, 14));
-        a.removeFromTop (3);
-        auto panel = a.removeFromTop (56);
-        a.removeFromTop (2);
-        notesHintLabel.setBounds (a.removeFromTop (10));
-
-        // All four role stacks share the same panel position; updateRolePanel
-        // makes exactly one of them visible.
-        const auto fineRect   = juce::Rectangle<int> (panel.getX(), panel.getY(), 100, panel.getHeight());
-        const auto spreadRect = juce::Rectangle<int> (panel.getX() + 100, panel.getY(), 100, panel.getHeight());
-        const auto aoRect     = juce::Rectangle<int> (panel.getX() + 205, panel.getY(), aoToggleWidth, panel.getHeight());
-        for (int i = 0; i < 4; ++i)
         {
-            fineKnobs[i].setBounds (fineRect);
-            widthKnobs[i].setBounds (spreadRect);
-            allOctNoteButtons[i].setBounds (aoRect.withSizeKeepingCentre (aoToggleWidth, aoToggleHeight));
+            roleHeader[i].setBounds (headerRow.removeFromLeft (colW));
+            gainKnobs[i].setBounds (knobRow.removeFromLeft (colW));
+            allOctNoteButtons[i].setBounds (
+                ledRow.removeFromLeft (colW).withSizeKeepingCentre (aoToggleWidth, aoToggleHeight));
         }
     }
 

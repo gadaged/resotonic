@@ -61,7 +61,6 @@ private:
     std::atomic<float>* chordParam      = nullptr;
     std::atomic<float>* followParam     = nullptr;
     std::atomic<float>* targetParam     = nullptr;
-    std::atomic<float>* diatonicParam   = nullptr;
     std::atomic<float>* gainRootParam    = nullptr;
     std::atomic<float>* gainThirdParam   = nullptr;
     std::atomic<float>* gainFifthParam   = nullptr;

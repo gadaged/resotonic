@@ -26,7 +26,6 @@ TonalResonatorAudioProcessor::TonalResonatorAudioProcessor()
     chordParam      = apvts.getRawParameterValue (tr::ids::chord);
     followParam     = apvts.getRawParameterValue (tr::ids::follow);
     targetParam     = apvts.getRawParameterValue (tr::ids::target);
-    diatonicParam   = apvts.getRawParameterValue (tr::ids::diatonic);
     gainRootParam    = apvts.getRawParameterValue (tr::ids::gainRoot);
     gainThirdParam   = apvts.getRawParameterValue (tr::ids::gainThird);
     gainFifthParam   = apvts.getRawParameterValue (tr::ids::gainFifth);
@@ -194,7 +193,6 @@ void TonalResonatorAudioProcessor::processBlock (juce::AudioBuffer<float>& buffe
     const int followIdx = juce::jlimit (0, 2, juce::roundToInt (followParam->load()));
     // v0.8 Target: 0 = Chord (4 note slots), 1 = Scale (all degrees), 2 = Chromatic (12)
     const int targetIdx = juce::jlimit (0, 2, juce::roundToInt (targetParam->load()));
-    const bool diatonicOn = diatonicParam->load() >= 0.5f;
 
     // --- audio follow: feed the pitch detector with a raw mono downmix (before
     // crushPre/filter, the same tap the dry mix is taken from). v0.8: when the
@@ -296,19 +294,11 @@ void TonalResonatorAudioProcessor::processBlock (juce::AudioBuffer<float>& buffe
             // diatonic harmonisation of the followed note
             followDegree = tr::followPcToSemitones (followPc, scaleIdx, chordIdx, slotSemis);
         }
-        else if (diatonicOn || tr::kChords[chordIdx].diatonic)
-        {
-            // chord intervals from the scale (tonic = degree 0): d, d+2, d+4
-            // [, d+6]; the is7th flag of the selected chord type decides the
-            // fourth slot. The legacy chord index 9 ("Scale" type, migrated to
-            // diatonic=1 on state load) resolves to the same branch.
-            int degs[tr::kMaxNotes];
-            tr::diatonicChordDegrees (0, tr::kChords[chordIdx].is7th, degs);
-            for (int n = 0; n < tr::kMaxNotes; ++n)
-                slotSemis[n] = degs[n] < 0 ? -1 : tr::degreeToSemitone (scaleIdx, degs[n]);
-        }
         else
         {
+            // v0.9: the diatonic toggle is gone - the static chord always uses
+            // its fixed template (the legacy chord index 9 is migrated to 0 on
+            // state load; follow mode still harmonises through the scale)
             tr::templateChordSemitones (chordIdx, slotSemis);
         }
 
@@ -322,14 +312,15 @@ void TonalResonatorAudioProcessor::processBlock (juce::AudioBuffer<float>& buffe
         }
     }
 
-    // v0.8: keep the worst-case band count at the v0.7 level (4 slots x 10
-    // harmonics = kMaxNotes * kMaxHarmonics): wider targets trade harmonics for
-    // slots - Chord keeps 10, Scale caps at 5, Chromatic at 3 harmonics/slot.
-    constexpr int kActiveBandBudget = tr::kMaxNotes * tr::kMaxHarmonics;
+    // v0.9: harmonics budget lifted to the real band pool (kMaxBands = 120 =
+    // kMaxSlots * kMaxHarmonics). Chord 4 -> 10, Scale 7 -> 10 (70 active
+    // bands), Chromatic 12 -> 10 (120 active bands); the active-band list of
+    // the resonator keeps the CPU proportional to the bands actually passing
+    // the gain gate.
     cs.numSlots     = numSlots;
     cs.numHarmonics = juce::jmin (
         juce::jlimit (1, tr::kMaxHarmonics, juce::roundToInt (harmonicsParam->load())),
-        kActiveBandBudget / numSlots);
+        tr::kMaxBands / numSlots);
 
     // --- publish the actual resonator notes / follow state to the GUI ---
     for (int n = 0; n < tr::kMaxNotes; ++n)
@@ -500,9 +491,10 @@ void TonalResonatorAudioProcessor::setStateInformation (const void* data, int si
     if (const auto xml = getXmlFromBinary (data, sizeInBytes);
         xml != nullptr && xml->hasTagName (apvts.state.getType()))
     {
-        // v0.8 migration: chord index 9 was the old "Scale" chord type, now
-        // replaced by the diatonic toggle (+ chord 0). Rewrite the XML BEFORE
-        // replaceState so the chord parameter never sits on the legacy index.
+        // v0.8 migration, kept in v0.9: chord index 9 was the old "Scale"
+        // chord type; it no longer selects anything meaningful, so it loads
+        // as chord 0 (Minor). Rewrite the XML BEFORE replaceState so the
+        // chord parameter never sits on the legacy index.
         for (auto* paramXml = xml->getFirstChildElement(); paramXml != nullptr;
              paramXml = paramXml->getNextElement())
         {
@@ -510,14 +502,6 @@ void TonalResonatorAudioProcessor::setStateInformation (const void* data, int si
                 && paramXml->getIntAttribute ("value", 0) == 9)
             {
                 paramXml->setAttribute ("value", 0);
-                if (auto* diaXml = xml->getChildByAttribute ("id", tr::ids::diatonic))
-                    diaXml->setAttribute ("value", 1);
-                else
-                {
-                    auto* newDia = xml->createNewChildElement ("PARAM");
-                    newDia->setAttribute ("id", tr::ids::diatonic);
-                    newDia->setAttribute ("value", 1);
-                }
                 break;
             }
         }

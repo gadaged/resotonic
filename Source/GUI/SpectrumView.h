@@ -25,9 +25,13 @@
 //
 // Note nodes: hovering the plot shows semi-transparent circles at the
 // fundamental frequencies of the 4 chord slots (snapshot.noteFreqs). Dragging
-// a node changes the role's gain (vertical) and fine detune (horizontal);
-// the mouse wheel over a node adjusts the role's spread (width multiplier).
-class SpectrumView : public juce::Component, private juce::Timer
+// a node changes the role's gain (vertical); Shift+drag adjusts the role's
+// fine detune (horizontal - Shift required, plain horizontal moves are
+// ignored); the mouse wheel over a node adjusts the role's spread (width
+// multiplier).
+class SpectrumView : public juce::Component,
+                     public juce::SettableTooltipClient,
+                     private juce::Timer
 {
 public:
     SpectrumView (tr::SpectrumFifo& fifo, tr::SpectrumFifo& inputFifo,
@@ -62,15 +66,20 @@ private:
     static constexpr float silenceGateDb = -80.0f;
     static constexpr float nodeHitRadius = 12.0f;
     static constexpr float nodeRadius = 4.0f;
-    static constexpr float fineCentsPerPx = 0.5f;    // node drag: 200 px = 100 ct
+    static constexpr float fineCentsPerPx = 0.5f;    // node Shift+drag: 200 px = 100 ct
+    static constexpr int   fifoChunk = 512;          // sliding-window refill granularity
 
     void visibilityChanged() override;
     void timerCallback() override;
 
     // Per-source FFT state: one chain for the processed signal, one for the
     // raw input ghost trace. Fixed-size members, no per-frame allocation.
+    // window keeps the last fftSize samples: every frame appends the fresh
+    // fifo chunk(s) at the tail, so consecutive frames overlap and the trace
+    // refreshes at the timer rate even when the host delivers small buffers.
     struct FftChain
     {
+        float window[fftSize] = {};
         float fftData[2 * fftSize] = {};
         float binDb[fftSize / 2 + 1] = {};
         float pixelDb[numPlotPoints] = {};
@@ -119,6 +128,7 @@ private:
                                                  false };  // unnormalised: full-scale sine ~= 0 dB
 
     FftChain output, inputGhost;
+    float staging[fftSize] = {};   // fifo chunk scratch (message thread only, shared)
 
     tr::Snapshot snapshot = {};
 
@@ -148,6 +158,7 @@ private:
     bool mouseOver = false;
     int hoveredNode = -1;
     int dragNode = -1;
+    bool fineGestureActive = false;   // fine gesture opens lazily on the first Shift+drag
     float dragStartX = 0.0f, dragStartY = 0.0f;
     float dragStartGainDb = 0.0f;
     float dragStartFineCt = 0.0f;

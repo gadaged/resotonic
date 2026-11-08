@@ -1,5 +1,7 @@
 #include "Squash.h"
 
+#include "Squash.h"
+
 namespace tr
 {
 
@@ -51,14 +53,16 @@ void SquashEngine::prepare (double sampleRate, int maxBlockSize)
     aFastAtt = 1.0f - std::exp (-1.0f / (0.001f * fsF));
     aFastRel = 1.0f - std::exp (-1.0f / (0.030f * fsF));
     aSlow    = 1.0f - std::exp (-1.0f / (0.150f * fsF));
+    aRefUp   = 1.0f - std::exp (-1.0f / (0.015f * fsF));
     dcR = 1.0f - juce::MathConstants<float>::twoPi * 8.0f / fsF;
-    refractoryLen = (int) (0.120f * fsF);
+    refractoryLen = (int) (0.100f * fsF);
     fallbackAfter = (int) (2.0 * fs);
 
     envV = 0.0f; phase = phaseIdle; attackLeft = 0;
     amtSm = 0.0f; driveGainSm = 1.0f; shapeSm = shapeT; biasSm = biasT; makeupSm = 1.0f;
     fastEnv = slowEnv = prevFast = 0.0f;
     samplesSinceNote = 1 << 30; refractory = 0;
+    fbArmed = true; fbDisarmSec = 0.0f;
     freePos = 0.0; lastPeriodIdx = -1;
     dcX1[0] = dcX1[1] = dcY1[0] = dcY1[1] = 0.0f;
 
@@ -113,7 +117,10 @@ void SquashEngine::process (juce::AudioBuffer<float>& buffer, bool noteOnHit,
     const float makeupTarget = onT ? std::pow (10.0f, makeupDbT / 20.0f) : 1.0f;
 
     if (noteOnHit)
+    {
         samplesSinceNote = 0;
+        fbArmed = true; fbDisarmSec = 0.0f;   // fresh fallback after MIDI
+    }
 
     int start = 0;
     while (start < numSamples)
@@ -138,7 +145,14 @@ void SquashEngine::process (juce::AudioBuffer<float>& buffer, bool noteOnHit,
         {
             const float xabs = juce::jmax (std::abs (dryL[i]), std::abs (dryR[i]));
             fastEnv += (xabs > fastEnv ? aFastAtt : aFastRel) * (xabs - fastEnv);
-            slowEnv += aSlow * (xabs - slowEnv);
+            // slowEnv is the reference the gate compares against: the recent
+            // level of the PEAK ENVELOPE (not the raw |signal| mean - that left
+            // every sustained tone at fast/slow ~ 1.5-1.7 and either deafened
+            // the detector or self-triggered on pads). Asymmetric follower:
+            // fast (15 ms) attack upward so a transient's own tail never reads
+            // as a rise, slow (150 ms) release downward so the reference sags
+            // between transients and the next onset stands out again.
+            slowEnv += (fastEnv > slowEnv ? aRefUp : aSlow) * (fastEnv - slowEnv);
             // clamp instead of free-running increment: no overflow on long sessions
             if (samplesSinceNote < fallbackAfter)
                 ++samplesSinceNote;
@@ -165,15 +179,42 @@ void SquashEngine::process (juce::AudioBuffer<float>& buffer, bool noteOnHit,
                 {
                     if (i == 0 && start == 0 && noteOnHit)   // one retrig per block, not per chunk
                         retrig = true;
-                    // No MIDI note-on for >= 2 s: fall back to a transient detector.
-                    // Absolute floor + rising-edge requirement + refractory period
-                    // keep tonal material (sustained sine) from falsely retriggering.
-                    if (samplesSinceNote >= fallbackAfter && refractory == 0
-                        && fastEnv > 0.03f && fastEnv > prevFast
-                        && fastEnv > 1.6f * slowEnv + 0.01f)
+                    // No MIDI note-on for >= 2 s: fall back to a transient
+                    // detector so the pump also works on pure audio material.
+                    // A trigger needs a rising edge over the recent average of
+                    // the peak envelope (+ refractory). After a trigger the
+                    // detector DISARMS until the peak envelope has settled back
+                    // near its average (or a 400 ms timeout passes): without
+                    // that hysteresis the still-ramping average re-classifies
+                    // the transient's own tail as an onset, and the refractory
+                    // of that spurious hit then swallows the next real one.
+                    if (samplesSinceNote >= fallbackAfter)
                     {
-                        retrig = true;
-                        refractory = refractoryLen;
+                        if (fbArmed)
+                        {
+                            if (refractory == 0 && fastEnv > 0.03f && fastEnv > prevFast
+                                && fastEnv > 1.15f * slowEnv + 0.01f)
+                            {
+                                retrig = true;
+                                refractory = refractoryLen;
+                                fbArmed = false;
+                                fbDisarmSec = 0.0f;
+                            }
+                        }
+                        else
+                        {
+                            fbDisarmSec += 1.0f / fsF;
+                            // re-arm only once the peak envelope has settled
+                            // back ONTO its average (ratio <= 1.05 < the 1.15
+                            // gate): re-arming earlier hits a window where the
+                            // still-converging average makes the sustained
+                            // level read as a rise
+                            if (fastEnv < 1.05f * slowEnv + 0.005f || fbDisarmSec >= 0.4f)
+                            {
+                                fbArmed = true;
+                                fbDisarmSec = 0.0f;
+                            }
+                        }
                     }
                 }
 

@@ -23,8 +23,11 @@ namespace tr
 // The published pitch class changes only on a confirmed
 // reading (3 consecutive identical measurements, or the same pc measured for
 // >= 150 ms); unstable input (chords) holds the previous lock - no degree
-// flutter. An octave guard additionally holds the previous note unless a
-// half/double-frequency reading is markedly more confident.
+// flutter. A half/double-frequency reading (within +/- 30 cents of an exact
+// octave) additionally needs 2x the confidence of the current lock AND 5
+// consecutive confirmations, and every freshly changed pitch class is pinned
+// for >= 300 ms - ambiguous material can neither flicker an octave up and
+// down nor undo a change instantly (v0.9).
 //
 // Runs entirely on the audio thread: fixed-size member buffers only, no
 // allocations and no locks after prepare().
@@ -66,9 +69,11 @@ private:
     static constexpr int   kDetectInterval = 256;   // base-rate samples between detections
     static constexpr float kConfidenceGate = 0.5f;  // NSDF peak floor for a usable measurement
     static constexpr float kPeakThreshold  = 0.85f; // MPM: first peak >= 0.85 * global max wins
-    static constexpr double kOctaveCents   = 3.0;   // octave guard tolerance
-    static constexpr double kOctaveConfRatio = 1.5; // octave jump must be this much more confident
+    static constexpr double kOctaveCents   = 30.0;  // "one octave away" tolerance
+    static constexpr double kOctaveConfRatio = 2.0; // octave jump must be this much more confident
+    static constexpr int   kOctaveConfirmHits = 5;  // consecutive readings an octave jump needs
     static constexpr double kCandidateHoldSec = 0.150; // slow-path confirmation time
+    static constexpr double kPcHoldSec     = 0.300; // a changed pc is pinned for at least this long
     static constexpr float kSilenceRms     = 0.002f;
     static constexpr float kLpCutoffHz     = 4000.0f;
 
@@ -95,6 +100,7 @@ private:
     int    candidatePc   = -1;          // pitch class waiting for confirmation
     int    candidateHits = 0;           // consecutive measurements agreeing with candidatePc
     double candidateSec  = 0.0;         // total time candidatePc has been the measurement
+    double pcHoldSec     = 0.0;         // the locked pc cannot change again for this long
     double silenceSec    = 0.0;         // consecutive silence duration
     double activeF0      = 0.0;         // f0 of the last consistent measurement (octave guard)
     double activeConf    = 0.0;         // its NSDF confidence

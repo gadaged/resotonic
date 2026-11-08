@@ -3,6 +3,7 @@
 #include "LookAndFeel.h"
 
 #include <cmath>
+#include <cstring>
 
 namespace
 {
@@ -46,6 +47,7 @@ SpectrumView::SpectrumView (tr::SpectrumFifo& fifo, tr::SpectrumFifo& inputFifo,
 
     setOpaque (true);
     setInterceptsMouseClicks (true, false);
+    setTooltip ("drag: gain, Shift+drag: fine, wheel: spread");
 }
 
 SpectrumView::~SpectrumView()
@@ -220,11 +222,29 @@ void SpectrumView::rebuildPointTable (float binHz)
     }
 }
 
+// Sliding-window FFT: drain the fifo in fifoChunk-sample chunks (up to a full
+// window per tick), append them to the rolling window and re-run the FFT once
+// any chunk landed. Waiting for a whole fftSize of new audio capped the
+// refresh at ~12 fps at 48 kHz; with 512-sample chunks a single chunk per tick
+// already refreshes the frame and consecutive windows overlap, so the trace
+// moves at the full timer rate regardless of the host buffer size.
 bool SpectrumView::processFifo (tr::SpectrumFifo& fifo, FftChain& chain)
 {
-    if (! fifo.read (chain.fftData, fftSize))
-        return false;  // not enough new audio yet — keep the previous frame
+    int numChunks = 0;
+    while (numChunks < fftSize / fifoChunk
+           && fifo.read (staging + numChunks * fifoChunk, fifoChunk))
+        ++numChunks;
+    if (numChunks == 0)
+        return false;   // less than one chunk of new audio - keep the previous frame
 
+    // Shift the window left and append the fresh samples at the tail. The cap
+    // (fftSize per tick) bounds the work; older backlog stays in the fifo and
+    // drains over the following ticks.
+    const int numNew = numChunks * fifoChunk;
+    std::memmove (chain.window, chain.window + numNew, (size_t) (fftSize - numNew) * sizeof (float));
+    std::memcpy (chain.window + fftSize - numNew, staging, (size_t) numNew * sizeof (float));
+
+    std::memcpy (chain.fftData, chain.window, (size_t) fftSize * sizeof (float));
     juce::FloatVectorOperations::clear (chain.fftData + fftSize, fftSize);  // FFT scratch area
     window.multiplyWithWindowingTable (chain.fftData, (size_t) fftSize);
     fft.performRealOnlyForwardTransform (chain.fftData, true);
@@ -518,11 +538,9 @@ void SpectrumView::mouseDown (const juce::MouseEvent& e)
     dragStartY = e.position.y;
     dragStartGainDb = paramValue (gainParams[n]);
     dragStartFineCt = paramValue (fineParams[n]);
-    // Both axes change at once: gain (vertical) and fine (horizontal).
+    fineGestureActive = false;
     if (gainParams[n] != nullptr)
         gainParams[n]->beginChangeGesture();
-    if (fineParams[n] != nullptr)
-        fineParams[n]->beginChangeGesture();
     repaint();
 }
 
@@ -530,14 +548,28 @@ void SpectrumView::mouseDrag (const juce::MouseEvent& e)
 {
     if (dragNode < 0)
         return;
-    // Vertical: gain in dB, 1:1 with the curve scale. Horizontal: fine detune.
+    // Vertical: gain in dB, 1:1 with the curve scale. Horizontal: fine detune,
+    // only while Shift is held - a plain horizontal move must never detune.
     const float dbPerPx = curveMaxDb / juce::jmax (1.0f, curveZeroY() - plotRect.getY());
     const float gainDb = clampParam (gainParams[dragNode],
                                      dragStartGainDb + (dragStartY - e.position.y) * dbPerPx);
-    const float fineCt = clampParam (fineParams[dragNode],
-                                     dragStartFineCt + (e.position.x - dragStartX) * fineCentsPerPx);
     setParamValue (gainParams[dragNode], gainDb);
-    setParamValue (fineParams[dragNode], fineCt);
+
+    if (e.mods.isShiftDown())
+    {
+        if (! fineGestureActive)
+        {
+            fineGestureActive = true;
+            if (fineParams[dragNode] != nullptr)
+                fineParams[dragNode]->beginChangeGesture();
+            // Re-anchor here: no jump from the pixels moved before Shift.
+            dragStartX = e.position.x;
+            dragStartFineCt = paramValue (fineParams[dragNode]);
+        }
+        const float fineCt = clampParam (fineParams[dragNode],
+                                         dragStartFineCt + (e.position.x - dragStartX) * fineCentsPerPx);
+        setParamValue (fineParams[dragNode], fineCt);
+    }
 }
 
 void SpectrumView::mouseUp (const juce::MouseEvent&)
@@ -546,8 +578,12 @@ void SpectrumView::mouseUp (const juce::MouseEvent&)
         return;
     if (gainParams[dragNode] != nullptr)
         gainParams[dragNode]->endChangeGesture();
-    if (fineParams[dragNode] != nullptr)
-        fineParams[dragNode]->endChangeGesture();
+    if (fineGestureActive)
+    {
+        if (fineParams[dragNode] != nullptr)
+            fineParams[dragNode]->endChangeGesture();
+        fineGestureActive = false;
+    }
     dragNode = -1;
     repaint();
 }

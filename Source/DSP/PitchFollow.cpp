@@ -38,6 +38,7 @@ void PitchFollowEngine::reset() noexcept
     candidatePc = -1;
     candidateHits = 0;
     candidateSec = 0.0;
+    pcHoldSec = 0.0;
     silenceSec = 0.0;
     activeF0 = 0.0;
     activeConf = 0.0;
@@ -220,25 +221,41 @@ void PitchFollowEngine::runDetection() noexcept
     const double f0 = (double) fsDecim / refinedLag;
 
     // --- octave guard: an f0 one octave below/above the locked note (within
-    // +/- 3 cents) is only accepted when clearly more confident - this is the
-    // main "jumps to the wrong octave" failure mode of plain autocorrelation ---
+    // +/- 30 cents) may only take over when MARKEDLY more confident (2x) - and
+    // even then only after 5 consecutive readings (below). This is the main
+    // "flickers an octave up and down once a second" failure mode of plain
+    // autocorrelation; anything weaker holds the current note. ---
+    bool octaveCandidate = false;
     if (activePc >= 0 && activeF0 > 0.0)
     {
         const double centsDown = std::abs (1200.0 * std::log2 (f0 / (activeF0 * 0.5)));
         const double centsUp   = std::abs (1200.0 * std::log2 (f0 / (activeF0 * 2.0)));
-        if ((centsDown <= kOctaveCents || centsUp <= kOctaveCents)
-            && peakVal < kOctaveConfRatio * activeConf)
-            return;                              // hold the current note
+        if (centsDown <= kOctaveCents || centsUp <= kOctaveCents)
+        {
+            if (peakVal < kOctaveConfRatio * activeConf)
+                return;                              // hold the current note
+            octaveCandidate = true;
+        }
     }
 
     const int pc = ((int) std::lround (69.0 + 12.0 * std::log2 (f0 / 440.0)) % 12 + 12) % 12;
+
+    // --- pin (v0.9): a freshly changed pitch class cannot change again for
+    // >= 300 ms, so an ambiguous reading can never flip the note straight back
+    const double measureSec = (double) kDetectInterval / fs;
+    if (pcHoldSec > 0.0)
+    {
+        pcHoldSec = juce::jmax (0.0, pcHoldSec - measureSec);
+        if (pc != activePc)
+            return;
+    }
 
     // --- confirmation / hold (v0.7): the published pitch class changes only
     // when the same new pc is measured 3 times in a row, or when one pc has
     // been the measurement for >= 150 ms in total (gappy but consistent input).
     // Flickering input (chords, alternating readings) reaches neither and the
-    // previous lock is HELD: the harmonised degree never flutters.
-    const double measureSec = (double) kDetectInterval / fs;
+    // previous lock is HELD: the harmonised degree never flutters. Octave
+    // candidates (see the guard above) always need 5 consecutive readings.
     if (pc == activePc)
     {
         activeF0 = f0;                           // keep tracking small pitch drift
@@ -261,7 +278,8 @@ void PitchFollowEngine::runDetection() noexcept
             candidateSec = measureSec;
         }
 
-        if (candidateHits >= 3 || candidateSec >= kCandidateHoldSec)
+        if (candidateHits >= (octaveCandidate ? kOctaveConfirmHits : 3)
+            || (! octaveCandidate && candidateSec >= kCandidateHoldSec))
         {
             activePc = candidatePc;
             activeF0 = f0;
@@ -269,6 +287,7 @@ void PitchFollowEngine::runDetection() noexcept
             candidatePc = -1;
             candidateHits = 0;
             candidateSec = 0.0;
+            pcHoldSec = kPcHoldSec;
         }
     }
 }

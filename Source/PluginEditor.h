@@ -146,8 +146,6 @@ private:
     void updateScaleEnableState();
     void updateNotesEnableState();
     void updateFollowHint();
-    void selectRole (int role);
-    void updateRolePanel();
     void syncPresetSelection();
     void fillComboFromParameter (juce::ComboBox& box, const char* paramID);
     void setTooltips();
@@ -164,26 +162,21 @@ private:
 
     // HARMONY
     juce::ComboBox keyBox, targetBox, scaleBox, chordBox, followBox;   // follow: Off / MIDI / Audio
-    LedPill diatonicButton;       // build chord intervals from the scale
     juce::Label followLabel;      // pixel caption above the chord source combo
     juce::Label followHintLabel;  // context hint: non-chord target / no MIDI input
     Knob octaveKnob { "OCTAVE", Knob::Size::M };
     FollowInfoView followInfoView;
     tr::FollowInfo& followInfoRef;   // shared reference for the MIDI-idle hint
 
-    // NOTES (variant A: role columns of GAIN knobs + a shared per-note panel)
-    juce::Label roleHeader[4];
-    juce::ToggleButton roleButtons[4];   // ROOT/3RD/5TH/7TH select (role colours)
-    Knob gainKnobs[4]  { { "GAIN", Knob::Size::S }, { "GAIN", Knob::Size::S },
-                         { "GAIN", Knob::Size::S }, { "GAIN", Knob::Size::S } };
-    // Per-role panel stacks (FINE + SPREAD + AO); only the selected role's
-    // stack is visible, all four stay attached to their own parameters.
-    Knob fineKnobs[4]  { { "FINE",   Knob::Size::S }, { "FINE",   Knob::Size::S },
-                         { "FINE",   Knob::Size::S }, { "FINE",   Knob::Size::S } };
-    Knob widthKnobs[4] { { "SPREAD", Knob::Size::S }, { "SPREAD", Knob::Size::S },
-                         { "SPREAD", Knob::Size::S }, { "SPREAD", Knob::Size::S } };
-    LedPill allOctNoteButtons[4];   // per-role "AO" toggle inside the panel
-    juce::Label notesHintLabel;     // explains the global-gain behaviour on other targets
+    // NOTES (v0.9: plain 4-column grid - role label over a GAIN knob (M) with
+    // an "AO" LED under it. FINE/SPREAD live on the spectrum nodes, so there
+    // is no role selector panel anymore; the 7TH column only lights on 7th
+    // chords and every column dims on non-chord targets)
+    juce::Label roleHeader[4];      // ROOT/3RD/5TH/7TH captions in the role colours
+    Knob gainKnobs[4]  { { "GAIN", Knob::Size::M }, { "GAIN", Knob::Size::M },
+                         { "GAIN", Knob::Size::M }, { "GAIN", Knob::Size::M } };
+    LedPill allOctNoteButtons[4];   // per-role "AO" LED under each GAIN knob
+    juce::Label notesHintLabel;     // non-chord targets: columns dim, global gain = ROOT
 
     // RESONATOR (2x2 knobs + the global ALL OCT LED below)
     Knob overtonesKnob { "OVERTONES", Knob::Size::M };
@@ -231,8 +224,7 @@ private:
         rootAttachment, targetAttachment, scaleAttachment, chordAttachment, followAttachment,
         syncAttachment, rateAttachment, filterTypeAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>
-        allOctAttachment, diatonicAttachment,
-        squashOnAttachment, crushOnAttachment, crushPosAttachment;
+        allOctAttachment, squashOnAttachment, crushOnAttachment, crushPosAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>
         allOctNoteAttachments[4];
 
@@ -240,21 +232,19 @@ private:
     std::atomic<float>* chordParam = nullptr;
     std::atomic<float>* followParam = nullptr;
     std::atomic<float>* targetParam = nullptr;
-    std::atomic<float>* diatonicParam = nullptr;
     bool applyingPreset = false;
     // Last preset index reflected in presetBox by syncPresetSelection(); the
     // timer only touches the combo when PresetManager::getCurrentPreset()
     // differs from this, so it never clobbers a fresh user pick.
     int lastSyncedPreset = -1;
     // Cached 7th-chord state for updateNotesEnableState(); starts "on" because
-    // the constructor builds the 7TH header lit, so the first update applies
+    // the constructor builds the 7TH column lit, so the first update applies
     // the dimming for a triad instead of early-returning.
     bool seventhColumnOn = true;
     // Cached enable-state inputs (timer-guarded so nothing churns at 30 Hz).
     bool notesChordTarget = true;
     int lastTarget = -1;
     int lastFollowHint = -1;   // 0 = hidden, 1 = non-chord hint, 2 = no-MIDI hint
-    int selectedRole = 0;      // NOTES panel selection (editor-local, no parameter)
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (TonalResonatorAudioProcessorEditor)
 };
