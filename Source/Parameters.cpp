@@ -1,0 +1,147 @@
+#include "Parameters.h"
+
+namespace tr
+{
+
+namespace
+{
+juce::StringArray toList (const char* const* names, int num)
+{
+    juce::StringArray result;
+    for (int i = 0; i < num; ++i)
+        result.add (names[i]);
+    return result;
+}
+} // namespace
+
+juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
+{
+    using namespace juce;
+    using FloatAttrs = AudioParameterFloatAttributes;
+
+    AudioProcessorValueTreeState::ParameterLayout layout;
+
+    auto addFloat = [&layout] (const char* id, const char* name,
+                               NormalisableRange<float> range, float defaultValue,
+                               FloatAttrs attrs = {})
+    {
+        layout.add (std::make_unique<AudioParameterFloat> (
+            ParameterID { id, 1 }, name, std::move (range), defaultValue, std::move (attrs)));
+    };
+
+    layout.add (std::make_unique<AudioParameterChoice> (
+        ParameterID { ids::root, 1 }, "Key", toList (kNoteNames, 12), 0));
+    layout.add (std::make_unique<AudioParameterInt> (
+        ParameterID { ids::octave, 1 }, "Octave", 1, 6, 3));
+
+    StringArray scaleNames;
+    for (const auto& s : kScales)
+        scaleNames.add (s.name);
+    layout.add (std::make_unique<AudioParameterChoice> (
+        ParameterID { ids::scale, 1 }, "Scale", scaleNames, 0));
+
+    StringArray chordNames;
+    for (const auto& c : kChords)
+        chordNames.add (c.name);
+    layout.add (std::make_unique<AudioParameterChoice> (
+        ParameterID { ids::chord, 1 }, "Chord", chordNames, 0));
+
+    // v0.5: bool -> choice (Off / MIDI / Audio). Indices 0/1 keep the old
+    // false/true meaning, so pre-v0.5 states load unchanged.
+    layout.add (std::make_unique<AudioParameterChoice> (
+        ParameterID { ids::follow, 1 }, "Follow Mode", StringArray { "Off", "MIDI", "Audio" }, 0));
+
+    // defaults are all neutral: a freshly loaded plugin passes audio unchanged
+    addFloat (ids::gainRoot,    "Root Gain", NormalisableRange<float> (-24.0f, 24.0f, 0.1f), 0.0f);
+    addFloat (ids::gainThird,   "3rd Gain",  NormalisableRange<float> (-24.0f, 24.0f, 0.1f), 0.0f);
+    addFloat (ids::gainFifth,   "5th Gain",  NormalisableRange<float> (-24.0f, 24.0f, 0.1f), 0.0f);
+    addFloat (ids::gainSeventh, "7th Gain",  NormalisableRange<float> (-24.0f, 24.0f, 0.1f), 0.0f);
+
+    addFloat (ids::fineRoot,    "Root Fine", NormalisableRange<float> (-50.0f, 50.0f, 1.0f), 0.0f, FloatAttrs().withLabel (" ct"));
+    addFloat (ids::fineThird,   "3rd Fine",  NormalisableRange<float> (-50.0f, 50.0f, 1.0f), 0.0f, FloatAttrs().withLabel (" ct"));
+    addFloat (ids::fineFifth,   "5th Fine",  NormalisableRange<float> (-50.0f, 50.0f, 1.0f), 0.0f, FloatAttrs().withLabel (" ct"));
+    addFloat (ids::fineSeventh, "7th Fine",  NormalisableRange<float> (-50.0f, 50.0f, 1.0f), 0.0f, FloatAttrs().withLabel (" ct"));
+
+    NormalisableRange<float> widthMultRange (0.25f, 4.0f, 0.01f);   // 1.0 sits at the knob centre
+    widthMultRange.setSkewForCentre (1.0f);
+    addFloat (ids::widthRoot,    "Root Width", widthMultRange, 1.0f, FloatAttrs().withLabel (" \u00d7"));
+    addFloat (ids::widthThird,   "3rd Width",  widthMultRange, 1.0f, FloatAttrs().withLabel (" \u00d7"));
+    addFloat (ids::widthFifth,   "5th Width",  widthMultRange, 1.0f, FloatAttrs().withLabel (" \u00d7"));
+    addFloat (ids::widthSeventh, "7th Width",  widthMultRange, 1.0f, FloatAttrs().withLabel (" \u00d7"));
+
+    addFloat (ids::overtones, "Overtones", NormalisableRange<float> (-24.0f, 24.0f, 0.1f), 0.0f);
+    layout.add (std::make_unique<AudioParameterInt> (
+        ParameterID { ids::harmonics, 1 }, "Harmonics", 1, kMaxHarmonics, 6));
+    // v0.7: the resonator no longer clamps band gains at 0 dB (negative gains
+    // are notches now), so rolloff values decay the overtone series into real
+    // cuts. Default 0 keeps a freshly loaded plugin bit-transparent.
+    addFloat (ids::rolloff, "Rolloff", NormalisableRange<float> (0.0f, 24.0f, 0.1f), 0.0f, FloatAttrs().withLabel (" dB/oct"));
+    addFloat (ids::width,   "Width",   NormalisableRange<float> (0.3f, 3.0f, 0.01f), 1.0f, FloatAttrs().withLabel (" st"));
+
+    addFloat (ids::output, "Output", NormalisableRange<float> (-24.0f, 24.0f, 0.1f), 0.0f);
+    addFloat (ids::mix,    "Mix",    NormalisableRange<float> (0.0f, 100.0f, 1.0f), 100.0f, FloatAttrs().withLabel (" %"));
+
+    addFloat (ids::drive,  "Drive",  NormalisableRange<float> (0.0f, 24.0f, 0.1f), 0.0f, FloatAttrs().withLabel (" dB"));
+    addFloat (ids::squash, "Squash", NormalisableRange<float> (0.0f, 36.0f, 0.1f, 1.5f), 0.0f, FloatAttrs().withLabel (" dB"));
+    addFloat (ids::shape,  "Shape",  NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.3f,
+              FloatAttrs().withStringFromValueFunction (
+                  [] (float v, int) { return String (roundToInt (v * 100.0f)) + " %"; }));
+    // v0.7: curve asymmetry - shifts the clipper operating point, even
+    // harmonics / saw-like timbre (the wet-path DC blocker removes the offset)
+    addFloat (ids::bias,   "Bias",   NormalisableRange<float> (-1.0f, 1.0f, 0.01f), 0.0f);
+    addFloat (ids::makeup, "Makeup", NormalisableRange<float> (0.0f, 24.0f, 0.1f), 0.0f, FloatAttrs().withLabel (" dB"));
+
+    layout.add (std::make_unique<AudioParameterChoice> (
+        ParameterID { ids::sync, 1 }, "Sync", StringArray { "Free", "BPM", "Note" }, 0));
+    // v0.5: rebuilt largest -> smallest (feedback list reads top-down, 4/1 and
+    // 2/1 lead). NOTE: indices shifted vs v0.4 - saved states and presets
+    // written before v0.5 need a rate index remap.
+    // v0.7: dotted divisions use a plain ASCII dot - FL Studio renders the
+    // v0.6 middle dot (U+00B7) as garbage; the order / indices did not change.
+    layout.add (std::make_unique<AudioParameterChoice> (
+        ParameterID { ids::rate, 1 }, "Rate",
+        StringArray { "4/1", "2/1", "1/1", "1/1.", "1/2", "1/2.", "1/4", "1/4.",
+                      "1/8", "1/8.", "1/16", "1/16.", "1/32", "1/32.",
+                      "1/4T", "1/8T", "1/16T" }, 8));
+
+    addFloat (ids::attack,  "Attack",  NormalisableRange<float> (1.0f, 200.0f, 1.0f, 1.5f), 10.0f, FloatAttrs().withLabel (" ms"));
+    addFloat (ids::release, "Release", NormalisableRange<float> (10.0f, 2000.0f, 1.0f, 1.5f), 150.0f, FloatAttrs().withLabel (" ms"));
+
+    addFloat (ids::crushBits, "Crush Bits", NormalisableRange<float> (1.0f, 16.0f, 1.0f), 16.0f);
+    NormalisableRange<float> crushRateRange (500.0f, 48000.0f, 1.0f);
+    crushRateRange.setSkewForCentre (4000.0f);
+    addFloat (ids::crushRate, "Crush Rate", crushRateRange, 48000.0f, FloatAttrs().withLabel (" Hz"));
+    addFloat (ids::crushMix,  "Crush Mix",  NormalisableRange<float> (0.0f, 100.0f, 1.0f), 0.0f, FloatAttrs().withLabel (" %"));
+    layout.add (std::make_unique<AudioParameterChoice> (
+        ParameterID { ids::crushPos, 1 }, "Crush Position", StringArray { "Pre", "Post" }, 0));
+
+    layout.add (std::make_unique<AudioParameterChoice> (
+        ParameterID { ids::filterType, 1 }, "Filter Type", StringArray { "Off", "LP", "HP", "BP" }, 0));
+    NormalisableRange<float> filterFreqRange (20.0f, 20000.0f, 1.0f);
+    filterFreqRange.setSkewForCentre (1000.0f);
+    addFloat (ids::filterFreq, "Filter Freq", filterFreqRange, 20000.0f, FloatAttrs().withLabel (" Hz"));
+    addFloat (ids::filterQ,    "Filter Q",    NormalisableRange<float> (0.5f, 8.0f, 0.01f), 0.71f);
+
+    // v0.4 toggles: squash/crush have their own on switches (transparency is
+    // guaranteed by squash 0 dB / crushMix 0 %, but skipping is cheaper)
+    // v0.7: the invert toggle is gone - a cut is just a negative gain; allOct
+    // gained per-note overrides (effective mode = global || per-note)
+    layout.add (std::make_unique<AudioParameterBool> (
+        ParameterID { ids::allOct, 1 }, "All Oct", false));
+    layout.add (std::make_unique<AudioParameterBool> (
+        ParameterID { ids::allOctRoot, 1 }, "Root All Oct", false));
+    layout.add (std::make_unique<AudioParameterBool> (
+        ParameterID { ids::allOctThird, 1 }, "3rd All Oct", false));
+    layout.add (std::make_unique<AudioParameterBool> (
+        ParameterID { ids::allOctFifth, 1 }, "5th All Oct", false));
+    layout.add (std::make_unique<AudioParameterBool> (
+        ParameterID { ids::allOctSeventh, 1 }, "7th All Oct", false));
+    layout.add (std::make_unique<AudioParameterBool> (
+        ParameterID { ids::squashOn, 1 }, "Squash On", true));
+    layout.add (std::make_unique<AudioParameterBool> (
+        ParameterID { ids::crushOn, 1 }, "Crush On", true));
+
+    return layout;
+}
+
+} // namespace tr

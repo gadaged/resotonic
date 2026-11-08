@@ -1,0 +1,49 @@
+#pragma once
+
+#include <juce_audio_processors/juce_audio_processors.h>
+#include <memory>
+
+// Thin rotary knob wrapper: bitmap-font caption (pixel size 1) drawn by the
+// component itself, optional value readout in the regular font (M/L, kept for
+// readability). All rotary drawing lives in TonalLookAndFeel; arc and pointer
+// share the fixed trgui::kKnob* sweep.
+class Knob : public juce::Component, private juce::Slider::Listener
+{
+public:
+    enum class Size { S, M, L };
+
+    Knob (const juce::String& labelText, Size knobSize = Size::M);
+    ~Knob() override;
+
+    void attach (juce::AudioProcessorValueTreeState& state, const juce::String& paramID);
+    void setTextSuffix (const juce::String& suffix);
+
+    // Compact layout: hides the value readout (M/L) and reserves a single
+    // caption row (used where several knobs share one row of cells).
+    void setCompactText (bool compact = true);
+
+    // Stepped 32-segment arc + square pointer (FILTER/BITCRUSH sections).
+    void setPixelKnob (bool pixel = true);
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+
+private:
+    void sliderValueChanged (juce::Slider*) override;
+    void updateValueText();
+
+    static int diameterFor (Size s) noexcept;
+
+    static constexpr int captionRowHeight = 9;   // 7 px bitmap glyphs + 2 px padding
+    static constexpr int valueRowHeight   = 12;
+
+    juce::Slider slider { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox };
+    juce::Label valueLabel;   // M/L only: live value text (regular font)
+    juce::String captionText;
+    juce::String suffix;
+    Size size;
+    bool compactText = false;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Knob)
+};

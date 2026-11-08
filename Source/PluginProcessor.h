@@ -1,66 +1,16 @@
 #pragma once
 
-#include <cmath>
+#include <atomic>
 
 #include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_dsp/juce_dsp.h>
 
-//==============================================================================
-// Resonant band layout: 3 chord notes x up to N harmonics each
-constexpr int kMaxNotes = 3;
-constexpr int kMaxHarmonics = 10;
-constexpr int kMaxBands = kMaxNotes * kMaxHarmonics;
-
-constexpr float kGateEpsDb        = 0.1f;    // bands within this of 0 dB are bypassed (0 dB = identity)
-constexpr float kNyquistGate      = 0.45f;   // band target freq must stay below this fraction of fs
-constexpr float kFreqClamp        = 0.475f;  // hard clamp fraction of fs in Biquad (margin > gate)
-constexpr int   kCoeffUpdateBlock = 128;     // max samples between coefficient refreshes (anti-zipper)
-constexpr float kSmoothingTauSec  = 0.02f;   // smoothing time constant, seconds
-
-inline constexpr const char* kNoteNames[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
-
-//==============================================================================
-// Allocation-free peaking biquad (RBJ cookbook formulas, normalized).
-// Coefficients are refreshed at block rate; gain changes are smoothed there,
-// so no per-sample control smoothing is needed.
-struct Biquad
-{
-    void reset() noexcept          { x1 = x2 = y1 = y2 = 0.0f; }
-    void setPassthrough() noexcept { b0 = 1.0f; b1 = b2 = a1 = a2 = 0.0f; }
-
-    inline float process (float x) noexcept
-    {
-        const float y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
-        x2 = x1; x1 = x;
-        y2 = y1; y1 = y;
-        return y;
-    }
-
-    void setPeaking (float sampleRate, float f0, float q, float gainDb) noexcept
-    {
-        if (gainDb < kGateEpsDb)
-        {
-            setPassthrough();
-            return;
-        }
-
-        const float a  = std::pow (10.0f, gainDb * 0.025f);
-        const float w0 = juce::MathConstants<float>::twoPi
-                       * juce::jlimit (15.0f, sampleRate * kFreqClamp, f0) / sampleRate;
-        const float cw    = std::cos (w0);
-        const float alpha = std::sin (w0) / (2.0f * q);
-
-        const float invA0 = 1.0f / (1.0f + alpha / a);
-        b0 = (1.0f + alpha * a) * invA0;
-        b1 = (-2.0f * cw) * invA0;
-        b2 = (1.0f - alpha * a) * invA0;
-        a1 = (-2.0f * cw) * invA0;
-        a2 = (1.0f - alpha / a) * invA0;
-    }
-
-private:
-    float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f, a1 = 0.0f, a2 = 0.0f;
-    float x1 = 0.0f, x2 = 0.0f, y1 = 0.0f, y2 = 0.0f;
-};
+#include "Parameters.h"
+#include "DSP/ResonatorEngine.h"
+#include "DSP/Squash.h"
+#include "DSP/BitCrush.h"
+#include "DSP/ToneFilter.h"
+#include "DSP/PitchFollow.h"
 
 //==============================================================================
 class TonalResonatorAudioProcessor : public juce::AudioProcessor
@@ -76,7 +26,7 @@ public:
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override                  { return true; }
     const juce::String getName() const override      { return "Tonal Resonator"; }
-    bool acceptsMidi() const override                { return false; }
+    bool acceptsMidi() const override                { return true; }
     bool producesMidi() const override               { return false; }
     bool isMidiEffect() const override               { return false; }
     double getTailLengthSeconds() const override     { return 2.0; }  // resonant tail estimate
@@ -92,26 +42,91 @@ public:
 
     juce::AudioProcessorValueTreeState apvts;
 
+    //=== shared GUI state (thread-safe, see Parameters.h) ===
+    tr::SpectrumFifo&      getSpectrumFifo()       { return spectrumFifo; }
+    tr::SnapshotPublisher& getSnapshotPublisher()  { return snapshotPub; }
+    tr::LevelMeterSource&  getMeterSource()        { return meterSource; }
+    tr::SquashMeters&      getSquashMeters()       { return squashMeters; }
+    tr::FollowInfo&        getFollowInfo()         { return followInfo; }
+    tr::PresetManager&     getPresetManager()      { return presetManager; }
+
 private:
-    static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
+    void removeHeldNote (int note) noexcept;
 
-    std::atomic<float>* rootParam      = nullptr;
-    std::atomic<float>* octaveParam    = nullptr;
-    std::atomic<float>* chordParam     = nullptr;
-    std::atomic<float>* gainRootParam  = nullptr;
-    std::atomic<float>* gainThirdParam = nullptr;
-    std::atomic<float>* gainFifthParam = nullptr;
-    std::atomic<float>* overtonesParam = nullptr;
-    std::atomic<float>* harmonicsParam = nullptr;
-    std::atomic<float>* widthParam     = nullptr;
-    std::atomic<float>* outputParam    = nullptr;
+    //=== raw parameter cache (read once per block on the audio thread) ===
+    std::atomic<float>* rootParam       = nullptr;
+    std::atomic<float>* octaveParam     = nullptr;
+    std::atomic<float>* scaleParam      = nullptr;
+    std::atomic<float>* chordParam      = nullptr;
+    std::atomic<float>* followParam     = nullptr;
+    std::atomic<float>* gainRootParam    = nullptr;
+    std::atomic<float>* gainThirdParam   = nullptr;
+    std::atomic<float>* gainFifthParam   = nullptr;
+    std::atomic<float>* gainSeventhParam = nullptr;
+    std::atomic<float>* fineRootParam    = nullptr;
+    std::atomic<float>* fineThirdParam   = nullptr;
+    std::atomic<float>* fineFifthParam   = nullptr;
+    std::atomic<float>* fineSeventhParam = nullptr;
+    std::atomic<float>* widthRootParam   = nullptr;
+    std::atomic<float>* widthThirdParam  = nullptr;
+    std::atomic<float>* widthFifthParam  = nullptr;
+    std::atomic<float>* widthSeventhParam = nullptr;
+    std::atomic<float>* overtonesParam  = nullptr;
+    std::atomic<float>* harmonicsParam  = nullptr;
+    std::atomic<float>* rolloffParam    = nullptr;
+    std::atomic<float>* widthParam      = nullptr;
+    std::atomic<float>* outputParam     = nullptr;
+    std::atomic<float>* mixParam        = nullptr;
+    std::atomic<float>* driveParam      = nullptr;
+    std::atomic<float>* squashParam     = nullptr;
+    std::atomic<float>* shapeParam      = nullptr;
+    std::atomic<float>* biasParam       = nullptr;
+    std::atomic<float>* makeupParam     = nullptr;
+    std::atomic<float>* syncParam       = nullptr;
+    std::atomic<float>* rateParam       = nullptr;
+    std::atomic<float>* attackParam     = nullptr;
+    std::atomic<float>* releaseParam    = nullptr;
+    std::atomic<float>* crushBitsParam  = nullptr;
+    std::atomic<float>* crushRateParam  = nullptr;
+    std::atomic<float>* crushMixParam   = nullptr;
+    std::atomic<float>* crushPosParam   = nullptr;
+    std::atomic<float>* filterTypeParam = nullptr;
+    std::atomic<float>* filterFreqParam = nullptr;
+    std::atomic<float>* filterQParam    = nullptr;
+    std::atomic<float>* allOctParam     = nullptr;
+    std::atomic<float>* allOctRootParam    = nullptr;
+    std::atomic<float>* allOctThirdParam   = nullptr;
+    std::atomic<float>* allOctFifthParam   = nullptr;
+    std::atomic<float>* allOctSeventhParam = nullptr;
+    std::atomic<float>* squashOnParam   = nullptr;
+    std::atomic<float>* crushOnParam    = nullptr;
 
-    Biquad bands[2][kMaxBands];   // [channel][band], processed in series
-    float  bandGainDb[kMaxBands] = {};
-    float  glideFreq[kMaxNotes] = {};  // smoothed note base frequencies (log-domain glide)
-    float  glideQ = 0.0f;              // smoothed Q
-    juce::SmoothedValue<float> outputGain;
-    double currentSampleRate = 44100.0;
+    tr::ResonatorEngine engine;
+    tr::SquashEngine squash;
+    tr::BitCrushEngine bitcrush;
+    tr::ToneFilterEngine toneFilter;
+    tr::PitchFollowEngine pitchFollow;
+
+    juce::AudioBuffer<float> dryBuffer;      // raw input kept aside for the wet/dry mix
+    // dry-path delay ring: aligns the global mix with the squash oversampling latency
+    static constexpr int kDryDelayCap = 64;  // power of two; real latency is ~4-16 samples
+    float dryDelay[2][kDryDelayCap] = {};
+    int   dryPos = 0;
+    juce::AudioBuffer<float> followMono;     // mono downmix tap for the audio pitch follower
+    juce::SmoothedValue<float> mixGain, outputGain;
+
+    static constexpr int kHeldCapacity = 16;
+    int heldNotes[kHeldCapacity] = {};       // LIFO stack, top = most recent note
+    int heldCount = 0;
+    int lastFollowIdx = 0;                   // audio-thread edge tracker (mode switches)
+    double lastMidiMs = 0.0;                 // informational only (once per block)
+
+    tr::PresetManager presetManager;
+    tr::LevelMeterSource meterSource;
+    tr::SnapshotPublisher snapshotPub;
+    tr::SpectrumFifo spectrumFifo;
+    tr::SquashMeters squashMeters;
+    tr::FollowInfo followInfo;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (TonalResonatorAudioProcessor)
 };

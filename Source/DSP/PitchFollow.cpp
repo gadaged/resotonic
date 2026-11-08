@@ -1,0 +1,228 @@
+#include "PitchFollow.h"
+
+#include <cmath>
+
+namespace tr
+{
+
+void PitchFollowEngine::prepare (double sampleRate, int maxBlockSize)
+{
+    juce::ignoreUnused (maxBlockSize);   // all buffers are fixed-size members
+
+    fs = sampleRate;
+
+    // Anti-alias one-pole at ~4 kHz: below the fs/4 Nyquist (6 kHz at 48k)
+    // enough for pitch tracking (the autocorrelation only needs the fundamental).
+    lpA = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * kLpCutoffHz / (float) fs);
+    lpZ = 0.0f;
+    decimPhase = 0;
+
+    const float fsDecim = (float) (fs / (double) kDecimFactor);
+    lagMin = juce::jmax (2, (int) std::floor (fsDecim / 1000.0f));            // f0 <= 1000 Hz
+    lagMax = juce::jmin (kWindow / 2, (int) std::ceil (fsDecim / 55.0f));     // f0 >= 55 Hz
+    // the peak picker reads nsdf[lag +/- 1], keep one guard lag on each side
+    lagMin = juce::jmax (lagMin, 1);
+    lagMax = juce::jmin (lagMax, kWindow - 2);
+
+    reset();
+}
+
+void PitchFollowEngine::reset() noexcept
+{
+    juce::zeromem (window, sizeof (window));
+    windowPos = 0;
+    windowFill = 0;
+    baseCount = 0;
+
+    activePc = -1;
+    candidatePc = -1;
+    candidateHits = 0;
+    candidateSec = 0.0;
+    silenceSec = 0.0;
+    activeF0 = 0.0;
+    activeConf = 0.0;
+}
+
+void PitchFollowEngine::process (const float* mono, int numSamples) noexcept
+{
+    if (mono == nullptr || numSamples <= 0)
+        return;
+
+    for (int i = 0; i < numSamples; ++i)
+    {
+        lpZ += lpA * (mono[i] - lpZ);
+
+        if (++decimPhase >= kDecimFactor)
+        {
+            decimPhase = 0;
+            window[windowPos] = lpZ;                       // take every 4th filtered sample
+            windowPos = (windowPos + 1) & kWindowMask;
+            if (windowFill < kWindow)
+                ++windowFill;
+        }
+
+        if (++baseCount >= kDetectInterval)
+        {
+            baseCount = 0;
+            // detection only starts once a full window is available (~85 ms)
+            if (windowFill == kWindow)
+                runDetection();
+        }
+    }
+}
+
+void PitchFollowEngine::runDetection() noexcept
+{
+    // linear copy of the ring (prefix sums need a linear layout)
+    for (int i = 0; i < kWindow; ++i)
+        linBuf[i] = window[(windowPos + i) & kWindowMask];
+
+    // window energy (silence gate)
+    double energy = 0.0;
+    for (int i = 0; i < kWindow; ++i)
+        energy += (double) linBuf[i] * (double) linBuf[i];
+    const double rms = std::sqrt (energy / (double) kWindow);
+
+    if (rms < kSilenceRms)
+    {
+        // silence accumulates; after > 1 s the lock is dropped so the
+        // processor falls back to the static chord
+        silenceSec += (double) kDetectInterval / fs;
+        if (silenceSec > 1.0)
+        {
+            activePc = -1;
+            candidatePc = -1;
+            candidateHits = 0;
+            candidateSec = 0.0;
+            activeF0 = 0.0;
+            activeConf = 0.0;
+        }
+        return;
+    }
+    silenceSec = 0.0;
+
+    // --- NSDF (McLeod): nsdf[L] = 2*sum(x[i]*x[i+L]) / (sum x[i]^2 + sum x[i+L]^2) ---
+    // Amplitude-independent, so the first harmonic period wins over multiples;
+    // the denominator sums come from prefix sums of squares (O(1) per lag).
+    cumSq[0] = 0.0;
+    for (int i = 0; i < kWindow; ++i)
+        cumSq[i + 1] = cumSq[i] + (double) linBuf[i] * (double) linBuf[i];
+
+    const int lo = juce::jmax (1, lagMin - 1);
+    const int hi = juce::jmin (kWindow - 2, lagMax + 1);
+    double globalMax = 0.0;
+    for (int lag = lo; lag <= hi; ++lag)
+    {
+        double sum = 0.0;
+        const int n = kWindow - lag;
+        for (int i = 0; i < n; ++i)
+            sum += (double) linBuf[i] * (double) linBuf[i + lag];
+        const double den = cumSq[n] + (cumSq[kWindow] - cumSq[lag]);
+        nsdf[lag] = den > 1.0e-12 ? 2.0 * sum / den : 0.0;
+        globalMax = juce::jmax (globalMax, nsdf[lag]);
+    }
+
+    // --- peak picking (MPM v3): scan lags SMALL -> LARGE (high -> low
+    // frequencies) and take the FIRST local maximum >= 0.85 * global max.
+    // A small lag is a high frequency, so period multiples (subharmonics,
+    // e.g. the G2 ghost of a G2+D3+G3 chord) can never win over an equally
+    // strong shorter-period reading.
+    int peakLag = -1;
+    double peakVal = 0.0, bestVal = 0.0;
+    int bestLag = -1;
+    const double thresh = kPeakThreshold * globalMax;
+    for (int lag = lagMin; lag <= lagMax; ++lag)
+    {
+        const double v = nsdf[lag];
+        if (v > bestVal)
+        {
+            bestVal = v;
+            bestLag = lag;                       // global argmax as the fallback
+        }
+        const bool isLocalMax = v > nsdf[lag - 1] && v >= nsdf[lag + 1];
+        if (isLocalMax && v >= thresh)
+        {
+            peakLag = lag;
+            peakVal = v;
+            break;
+        }
+    }
+    if (peakLag < 0)
+    {
+        peakLag = bestLag;                       // noisy frame: keep the best effort
+        peakVal = bestVal;
+    }
+    if (peakLag <= 0)
+        return;
+
+    // confidence = NSDF peak: a clean periodic signal sits near 1.0, noise stays
+    // well below; low confidence keeps the current lock (hold)
+    if (peakVal < (double) kConfidenceGate)
+        return;
+
+    // --- parabolic interpolation around the integer lag (sub-lag precision) ---
+    const double y0 = nsdf[peakLag - 1], y1 = nsdf[peakLag], y2 = nsdf[peakLag + 1];
+    const double denom = y0 - 2.0 * y1 + y2;     // negative at a maximum
+    double delta = 0.0;
+    if (denom < -1.0e-9)
+        delta = juce::jlimit (-0.5, 0.5, 0.5 * (y0 - y2) / denom);
+    const double refinedLag = (double) peakLag + delta;
+
+    const float fsDecim = (float) (fs / (double) kDecimFactor);
+    const double f0 = (double) fsDecim / refinedLag;
+
+    // --- octave guard: an f0 one octave below/above the locked note (within
+    // +/- 3 cents) is only accepted when clearly more confident - this is the
+    // main "jumps to the wrong octave" failure mode of plain autocorrelation ---
+    if (activePc >= 0 && activeF0 > 0.0)
+    {
+        const double centsDown = std::abs (1200.0 * std::log2 (f0 / (activeF0 * 0.5)));
+        const double centsUp   = std::abs (1200.0 * std::log2 (f0 / (activeF0 * 2.0)));
+        if ((centsDown <= kOctaveCents || centsUp <= kOctaveCents)
+            && peakVal < kOctaveConfRatio * activeConf)
+            return;                              // hold the current note
+    }
+
+    const int pc = ((int) std::lround (69.0 + 12.0 * std::log2 (f0 / 440.0)) % 12 + 12) % 12;
+
+    // --- confirmation / hold (v0.7): the published pitch class changes only
+    // when the same new pc is measured 3 times in a row, or when one pc has
+    // been the measurement for >= 150 ms in total (gappy but consistent input).
+    // Flickering input (chords, alternating readings) reaches neither and the
+    // previous lock is HELD: the harmonised degree never flutters.
+    const double measureSec = (double) kDetectInterval / fs;
+    if (pc == activePc)
+    {
+        activeF0 = f0;                           // keep tracking small pitch drift
+        activeConf = peakVal;
+        candidatePc = -1;
+        candidateHits = 0;
+        candidateSec = 0.0;
+    }
+    else
+    {
+        if (pc == candidatePc)
+        {
+            ++candidateHits;
+            candidateSec += measureSec;
+        }
+        else
+        {
+            candidatePc = pc;
+            candidateHits = 1;
+            candidateSec = measureSec;
+        }
+
+        if (candidateHits >= 3 || candidateSec >= kCandidateHoldSec)
+        {
+            activePc = candidatePc;
+            activeF0 = f0;
+            activeConf = peakVal;
+            candidatePc = -1;
+            candidateHits = 0;
+            candidateSec = 0.0;
+        }
+    }
+}
+
+} // namespace tr

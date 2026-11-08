@@ -1,0 +1,107 @@
+#pragma once
+
+#include <juce_audio_basics/juce_audio_basics.h>
+
+#include "../Parameters.h"
+
+namespace tr
+{
+
+//==============================================================================
+// Input pitch follower for Follow mode = "Audio": detects the fundamental of
+// the (mono) input and publishes its pitch class, which the processor feeds
+// into the same diatonic harmonisation as the MIDI path.
+//
+// Chain (v0.7, McLeod Pitch Method): mono input -> one-pole lowpass ~4 kHz ->
+// decimate x4 -> NSDF (normalised square difference) over a 1024-sample window
+// (at fs/4) -> FIRST NSDF local maximum >= 0.85 of the global max, scanning
+// lags small -> large (high -> low frequencies: the smallest period wins, so
+// chord subharmonics cannot be picked) -> parabolic sub-lag refinement -> f0
+// -> midi pitch class. The published pitch class changes only on a confirmed
+// reading (3 consecutive identical measurements, or the same pc measured for
+// >= 150 ms); unstable input (chords) holds the previous lock - no degree
+// flutter. An octave guard additionally holds the previous note unless a
+// half/double-frequency reading is markedly more confident.
+//
+// Runs entirely on the audio thread: fixed-size member buffers only, no
+// allocations and no locks after prepare().
+class PitchFollowEngine
+{
+public:
+    void prepare (double sampleRate, int maxBlockSize);
+
+    // Drop the current lock (call when Follow mode re-enters Audio so a stale
+    // note from a previous pass cannot survive the switch).
+    void reset() noexcept;
+
+    // Feed the raw input mono downmix (the pre-crush/pre-filter tap).
+    void process (const float* mono, int numSamples) noexcept;
+
+    // Pitch class 0..11 of the locked note, -1 while silent or not locked yet.
+    int getPitchClass() const noexcept { return activePc; }
+
+    // f0 of the last consistent measurement in Hz (0 while not locked); for
+    // diagnostics / offline tests - the published state is the pitch class.
+    double getDetectedHz() const noexcept { return activeF0; }
+
+    bool isActive() const noexcept { return activePc >= 0; }
+
+private:
+    void runDetection() noexcept;
+
+    static constexpr int   kWindow         = 1024;  // analysis window at fs/4 (power of two)
+    static constexpr int   kWindowMask     = kWindow - 1;
+    static constexpr int   kDecimFactor    = 4;
+    static constexpr int   kDetectInterval = 256;   // base-rate samples between detections
+    static constexpr float kConfidenceGate = 0.5f;  // NSDF peak floor for a usable measurement
+    static constexpr float kPeakThreshold  = 0.85f; // MPM: first peak >= 0.85 * global max wins
+    static constexpr double kOctaveCents   = 3.0;   // octave guard tolerance
+    static constexpr double kOctaveConfRatio = 1.5; // octave jump must be this much more confident
+    static constexpr double kCandidateHoldSec = 0.150; // slow-path confirmation time
+    static constexpr float kSilenceRms     = 0.002f;
+    static constexpr float kLpCutoffHz     = 4000.0f;
+
+    double fs = 48000.0;
+    int    lagMin = 12, lagMax = 218;   // NSDF lag range (55..1000 Hz at fs/4)
+
+    float lpZ = 0.0f;                   // one-pole anti-alias filter state
+    float lpA = 0.4f;                   // filter coefficient (from fs in prepare)
+    int   decimPhase = 0;               // base-sample phase inside the x4 decimation group
+
+    float window[kWindow] = {};         // ring of decimated samples
+    int   windowPos  = 0;               // oldest slot (next write)
+    int   windowFill = 0;               // decimated samples stored so far
+
+    // detection scratch (linear copy of the ring + NSDF sums), member arrays
+    // so the audio thread never touches the stack hard nor allocates
+    float  linBuf[kWindow]      = {};
+    double cumSq[kWindow + 1]   = {};   // prefix sums of squares (NSDF denominators)
+    double nsdf[kWindow]        = {};
+
+    int   baseCount = 0;                // base samples since the last detection
+
+    int    activePc      = -1;          // locked pitch class (-1 = none)
+    int    candidatePc   = -1;          // pitch class waiting for confirmation
+    int    candidateHits = 0;           // consecutive measurements agreeing with candidatePc
+    double candidateSec  = 0.0;         // total time candidatePc has been the measurement
+    double silenceSec    = 0.0;         // consecutive silence duration
+    double activeF0      = 0.0;         // f0 of the last consistent measurement (octave guard)
+    double activeConf    = 0.0;         // its NSDF confidence
+};
+
+//==============================================================================
+// Shared Follow-mode harmony mapping (MIDI and Audio paths): pitch class
+// relative to the key root -> semitone offsets for the resonator slots.
+// Disabled slots (triads: no 7th) get -1. Returns the quantised scale degree
+// for the GUI's FollowInfo.
+inline int followPcToSemitones (int pc, int scaleIdx, int chordIdx, int outSemis[kMaxNotes]) noexcept
+{
+    const int degree = quantizePcToDegree (scaleIdx, pc);
+    int degs[kMaxNotes];
+    diatonicChordDegrees (degree, kChords[chordIdx].is7th, degs);
+    for (int n = 0; n < kMaxNotes; ++n)
+        outSemis[n] = degs[n] < 0 ? -1 : degreeToSemitone (scaleIdx, degs[n]);
+    return degree;
+}
+
+} // namespace tr

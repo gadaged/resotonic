@@ -1,0 +1,731 @@
+// Offline sine test for SquashEngine (v0.3), the v0.4 additions, v0.5, v0.6
+// and v0.7.
+// Verifies: bypass transparency (bug 1a + DC-blocker placement), ceiling
+// stability / no bursts (bug "bursts on tonal material"), transient-fallback
+// behaviour in Note mode without MIDI, dry-line capacity (bug 1c);
+// v0.4: bit-exact chain transparency (crushMix 0 + squash bypass),
+// allOct octave-series layout (via the published snapshot);
+// v0.5: audio-follow pitch detection (220 Hz -> pc 9 -> A-C-E chord) and the
+// rebuilt BPM-sync rate mapping (rate index 1 = "2/1" -> 8-beat period);
+// v0.6: audio-follow v2 (NSDF/MPM, faster lock), disabled 4th slot
+// passthrough, and MIDI follow end-to-end through the real processor
+// (TonalResonatorAudioProcessor instantiated without a host, built with
+// TR_OFFLINE_TEST so no GUI code is linked);
+// v0.7: negative-gain notches (invert removed), per-note allOct layout,
+// bias curve asymmetry, and audio-follow v3 on a chord mixture
+// (98+147+196 Hz: no subharmonic lock, stable pc).
+// Built standalone with cl + JUCE sources; NOT part of the plugin CMake.
+
+#include <cmath>
+#include <cstdio>
+#include <string>
+#include <vector>
+
+#include "../Source/PluginProcessor.h"
+
+#include "../Source/DSP/BitCrush.h"
+#include "../Source/DSP/PitchFollow.h"
+#include "../Source/DSP/ResonatorEngine.h"
+#include "../Source/DSP/Squash.h"
+
+using namespace tr;
+
+namespace
+{
+
+constexpr double kFs     = 48000.0;
+constexpr int    kBlock  = 512;
+constexpr float  kAmp    = 0.5f;
+constexpr double kSineHz = 220.0;
+
+int g_failures = 0;
+
+std::string num (double v, int digits = 6)
+{
+    char buf[64];
+    std::snprintf (buf, sizeof (buf), "%.*g", digits, v);
+    return buf;
+}
+
+void report (const char* name, bool ok, const std::string& detail)
+{
+    std::printf ("  [%s] %-48s %s\n", ok ? "PASS" : "FAIL", name, detail.c_str());
+    if (! ok)
+        ++g_failures;
+}
+
+std::vector<float> makeSine (int n)
+{
+    std::vector<float> x ((size_t) n, 0.0f);
+    for (int i = 0; i < n; ++i)
+        x[(size_t) i] = (float) (kAmp * std::sin (juce::MathConstants<double>::twoPi * kSineHz
+                                                  * (double) i / kFs));
+    return x;
+}
+
+struct SessionParams
+{
+    float drive = 0.0f, squash = 0.0f, shape = 0.3f, bias = 0.0f, makeup = 0.0f;
+    int   sync = 0, rate = 8;
+    float attack = 10.0f, release = 150.0f;
+    bool  on = true;
+};
+
+struct SessionResult
+{
+    std::vector<float> out;
+    int latency = 0;
+};
+
+SessionResult runSession (const SessionParams& p, const std::vector<float>& input)
+{
+    SquashEngine squash;
+    squash.prepare (kFs, kBlock);
+    squash.setParams (p.drive, p.squash, p.shape, p.bias, p.makeup, p.sync, p.rate,
+                      p.attack, p.release, p.on);
+
+    const int n = (int) input.size();
+    SessionResult r;
+    r.out.assign ((size_t) n, 0.0f);
+    r.latency = squash.getLatencySamples();
+
+    juce::AudioBuffer<float> buf (1, kBlock);
+    for (int start = 0; start < n; start += kBlock)
+    {
+        const int chunk = juce::jmin (kBlock, n - start);
+        buf.copyFrom (0, 0, input.data() + start, chunk);
+        squash.process (buf, /*noteOnHit=*/ false, /*bpm=*/ 120.0, 0.0, /*playheadValid=*/ false);
+        std::copy_n (buf.getReadPointer (0), (size_t) chunk, r.out.data() + start);
+    }
+    return r;
+}
+
+bool hasNaN (const std::vector<float>& v)
+{
+    for (float x : v)
+        if (std::isnan (x))
+            return true;
+    return false;
+}
+
+float maxAbs (const std::vector<float>& v, int from, int to)
+{
+    float m = 0.0f;
+    for (int i = from; i < to; ++i)
+        m = juce::jmax (m, std::abs (v[(size_t) i]));
+    return m;
+}
+
+double rmsOf (const std::vector<float>& v, int from, int to)
+{
+    double sum = 0.0;
+    for (int i = from; i < to; ++i)
+        sum += (double) v[(size_t) i] * (double) v[(size_t) i];
+    return std::sqrt (sum / (double) juce::jmax (1, to - from));
+}
+
+// max/min over consecutive RMS windows: the direct "bursts" detector
+double windowRmsRatio (const std::vector<float>& v, int from, int to, int win)
+{
+    double mn = 1e30, mx = 0.0;
+    for (int s = from; s + win <= to; s += win)
+    {
+        const double r = rmsOf (v, s, s + win);
+        mn = juce::jmin (mn, r);
+        mx = juce::jmax (mx, r);
+    }
+    return mx / juce::jmax (1e-9, mn);
+}
+
+// normalised autocorrelation at a given lag: periodicity preservation check
+double periodicity (const std::vector<float>& v, int from, int to, int lag)
+{
+    double num = 0.0, den = 0.0;
+    for (int i = from; i + lag < to; ++i)
+    {
+        num += (double) v[(size_t) i] * (double) v[(size_t) i + lag];
+        den += (double) v[(size_t) i] * (double) v[(size_t) i];
+    }
+    return num / juce::jmax (1e-9, den);
+}
+
+} // namespace
+
+int main()
+{
+    // 220 Hz at 48 kHz has an exact integer period of 2400 samples
+    const auto input1s = makeSine (48000);
+    const auto input2s = makeSine (96000);
+
+    std::printf ("Tonal Resonator v0.7 offline sine test (fs=%.0f, block=%d, sine %.0f Hz amp %.2f)\n",
+                 kFs, kBlock, kSineHz, kAmp);
+
+    // --- case A: bypass transparency (drive 0, squash 0 -> w == 0) ---
+    {
+        std::printf ("\nCase A: bypass (drive 0, squash 0, shape 0.3, sync Free)\n");
+        const SessionParams p;
+        const auto r = runSession (p, input1s);
+        const int L = r.latency;
+
+        report ("oversampler latency fits dry line (bug 1c)",
+                L >= 1 && L <= 512,
+                "reportedLatency=" + std::to_string (L) + ", kDelayCap=512");
+
+        report ("no NaN", ! hasNaN (r.out), "scanned 48000 samples");
+
+        float maxDiff = 0.0f;
+        for (int i = L; i < (int) r.out.size(); ++i)
+            maxDiff = juce::jmax (maxDiff, std::abs (r.out[(size_t) i] - input1s[(size_t) (i - L)]));
+        report ("output == input shifted by latency (1e-4)",
+                maxDiff <= 1.0e-4f,
+                "maxDiff=" + num (maxDiff, 3) + ", latency=" + std::to_string (L));
+    }
+
+    // --- case B: full squash on tone (Free mode, no envelope movement) ---
+    {
+        std::printf ("\nCase B: squash 18 dB, shape 1.0, drive 6 dB, sync Free\n");
+        SessionParams p;
+        p.drive = 6.0f; p.squash = 18.0f; p.shape = 1.0f;
+        const auto r = runSession (p, input1s);
+        const float t = std::pow (10.0f, -18.0f / 20.0f);
+        const int skip = 4800;   // 100 ms: let depth/drive smoothing converge
+
+        report ("no NaN", ! hasNaN (r.out), "scanned 48000 samples");
+
+        const float peak = maxAbs (r.out, skip, (int) r.out.size());
+        report ("|y| <= t * 1.05 after makeup 0",
+                peak <= t * 1.05f,
+                "peak=" + num (peak) + ", t=" + num (t) + ", limit=" + num (t * 1.05f));
+
+        const double ratio = windowRmsRatio (r.out, skip, (int) r.out.size(), 2400);
+        report ("RMS stable over 50 ms windows (< 3x): no bursts",
+                ratio < 3.0,
+                "max/min=" + num (ratio, 3) + " over 18 windows");
+
+        const double corr = periodicity (r.out, skip, (int) r.out.size(), 2400);
+        report ("periodicity preserved (autocorr @2400 > 0.9)",
+                corr > 0.9,
+                "r=" + num (corr, 4));
+    }
+
+    // --- case C: Note mode without any note-on -> fallback must stay quiet on tone ---
+    {
+        std::printf ("\nCase C: sync Note, no noteOn (2 s), fallback armed\n");
+        SessionParams p;
+        p.drive = 6.0f; p.squash = 18.0f; p.shape = 1.0f; p.sync = 2;
+        const auto r = runSession (p, input2s);
+        const int tailStart = 72000;   // 1.5 s: past slow-envelope convergence
+
+        report ("no NaN", ! hasNaN (r.out), "scanned 96000 samples");
+
+        const float tailPeak = maxAbs (r.out, tailStart, (int) r.out.size());
+        // after the initial onset swell the fallback must NOT retrigger on the
+        // tone: the output settles to the untouched dry sine (amp 0.5)
+        report ("fallback silent on tone (tail == dry 0.5 +/- 0.005)",
+                tailPeak > 0.495f && tailPeak < 0.505f,
+                "tailPeak=" + num (tailPeak) + " (wet ceiling is 0.126)");
+
+        const double ratio = windowRmsRatio (r.out, tailStart, (int) r.out.size(), 2400);
+        report ("tail RMS stable over 50 ms windows (< 3x)",
+                ratio < 3.0,
+                "max/min=" + num (ratio, 3) + " over 10 windows");
+
+        const double corr = periodicity (r.out, tailStart, (int) r.out.size(), 2400);
+        report ("tail periodicity preserved (autocorr @2400 > 0.9)",
+                corr > 0.9,
+                "r=" + num (corr, 4));
+    }
+
+    // --- case D: v0.4 chain bypass (crushOn with mix 0, squashOn with squash 0) ---
+    {
+        std::printf ("\nCase D: chain bypass (crush mix 0, squash on / squash 0, neutral resonator)\n");
+        const int n = (int) input1s.size();
+        std::vector<float> out ((size_t) n, 0.0f);
+
+        BitCrushEngine crush;
+        crush.prepare (kFs, kBlock);
+        crush.setParams (16.0f, (float) kFs, 0.0f);
+
+        ResonatorEngine engine;
+        engine.prepare (kFs);
+        const bool noPerNoteOct[tr::kMaxNotes] = {};
+        engine.setMode (/*globalAllOct=*/ false, noPerNoteOct);
+        ControlSnapshot cs;   // neutral: gains 0 dB, width 1 st, harmonics 6
+        // v0.7: rolloff decays overtone bands into real cuts (no 0 dB clamp
+        // anymore), so a neutral snapshot needs rolloff 0 (the new layout
+        // default; ControlSnapshot's struct default is still 6)
+        cs.rolloffDbOct = 0.0f;
+        cs.noteFreqs[0] = 220.0f;
+        cs.noteFreqs[1] = 277.18f;
+        cs.noteFreqs[2] = 329.63f;
+
+        SquashEngine squash;
+        squash.prepare (kFs, kBlock);
+        squash.setParams (0.0f, 0.0f, 0.3f, 0.0f, 0.0f, 0, 8, 10.0f, 150.0f, /*on=*/ true);
+        const int L = squash.getLatencySamples();
+
+        juce::AudioBuffer<float> buf (1, kBlock);
+        SnapshotPublisher pub;
+        for (int start = 0; start < n; start += kBlock)
+        {
+            const int chunk = juce::jmin (kBlock, n - start);
+            buf.copyFrom (0, 0, input1s.data() + start, chunk);
+            crush.process (buf);
+            engine.process (buf, cs, pub);
+            squash.process (buf, /*noteOnHit=*/ false, 120.0, 0.0, /*playheadValid=*/ false);
+            std::copy_n (buf.getReadPointer (0), (size_t) chunk, out.data() + start);
+        }
+
+        report ("no NaN", ! hasNaN (out), "scanned 48000 samples");
+
+        float maxDiff = 0.0f;
+        for (int i = L; i < n; ++i)
+            maxDiff = juce::jmax (maxDiff, std::abs (out[(size_t) i] - input1s[(size_t) (i - L)]));
+        report ("bit-exact vs input shifted by latency (0 ULP)",
+                maxDiff == 0.0f,
+                "maxDiff=" + num (maxDiff, 3) + ", latency=" + std::to_string (L));
+    }
+
+    // --- case E: a negative note gain is a real notch (v0.7: invert removed) ---
+    {
+        std::printf ("\nCase E: negative-gain notch (220 Hz, gain -12 dB, harmonics 1)\n");
+        const int n = 48000;
+        const auto input = makeSine (n);
+        juce::AudioBuffer<float> buf (1, kBlock);
+        double rmsBypass = 0.0, rmsNotch = 0.0;
+        float snapGainDb = 0.0f;
+        bool nanSeen = false;
+
+        for (int mode = 0; mode < 2; ++mode)
+        {
+            ControlSnapshot cs;
+            cs.noteFreqs[0]   = 220.0f;
+            cs.noteGainsDb[0] = mode == 0 ? 0.0f : -12.0f;   // negative gain = notch now
+            cs.numHarmonics   = 1;
+
+            ResonatorEngine engine;
+            engine.prepare (kFs);
+            const bool noPerNoteOct[tr::kMaxNotes] = {};
+            engine.setMode (/*globalAllOct=*/ false, noPerNoteOct);
+
+            std::vector<float> out ((size_t) n, 0.0f);
+            SnapshotPublisher pub;
+            for (int start = 0; start < n; start += kBlock)
+            {
+                const int chunk = juce::jmin (kBlock, n - start);
+                buf.copyFrom (0, 0, input.data() + start, chunk);
+                engine.process (buf, cs, pub);
+                std::copy_n (buf.getReadPointer (0), (size_t) chunk, out.data() + start);
+            }
+            if (hasNaN (out))
+                nanSeen = true;
+
+            // second half: gain smoothing (20 ms tau) fully converged
+            (mode == 0 ? rmsBypass : rmsNotch) = rmsOf (out, n / 2, n);
+
+            Snapshot snap;
+            if (mode == 1 && pub.read (snap))
+                snapGainDb = snap.bands[0].gainDb;   // published to the GUI curves
+        }
+
+        const double inputRms = kAmp / std::sqrt (2.0);
+        report ("no NaN", ! nanSeen, "scanned 2 x 48000 samples");
+        report ("negative-gain notch cuts (RMS < 0.5x bypass run)",
+                rmsNotch < 0.5 * rmsBypass,
+                "notch=" + num (rmsNotch, 4) + ", bypass=" + num (rmsBypass, 4)
+                + ", input=" + num (inputRms, 4));
+        report ("negative-gain notch well below input (RMS < 0.6x input)",
+                rmsNotch < 0.6 * inputRms,
+                "notch=" + num (rmsNotch, 4) + ", limit=" + num (0.6 * inputRms, 4));
+        report ("snapshot publishes the negative band gain (< -10 dB)",
+                snapGainDb < -10.0f,
+                "band0.gainDb=" + num (snapGainDb, 4));
+    }
+
+    // --- case F: allOct layout (global + per-note v0.7) via the snapshot ---
+    {
+        std::printf ("\nCase F: allOct band layout (notes 110 + 220 Hz, harmonics 3)\n");
+        ControlSnapshot cs;
+        cs.noteFreqs[0]   = 110.0f;
+        cs.noteFreqs[1]   = 220.0f;
+        cs.noteGainsDb[0] = 6.0f;
+        cs.noteGainsDb[1] = 6.0f;
+        cs.rolloffDbOct   = 0.0f;   // keep h=2/h=3 targets at 6 dB (default rolloff 6 would floor them)
+        cs.numHarmonics   = 3;
+
+        juce::AudioBuffer<float> buf (1, 512);
+        buf.clear();
+
+        Snapshot allOctSnap, plainSnap, perNoteSnap;
+        {
+            ResonatorEngine engine;
+            engine.prepare (kFs);
+            const bool noPerNoteOct[tr::kMaxNotes] = {};
+            engine.setMode (/*globalAllOct=*/ true, noPerNoteOct);
+            SnapshotPublisher pub;
+            // 10 blocks (40 chunks of 128) ride out the 32-chunk mode-switch
+            // cooldown: the bands are silent while the frequencies jump
+            for (int warm = 0; warm < 10; ++warm)
+                engine.process (buf, cs, pub);
+            pub.read (allOctSnap);
+        }
+        {
+            ResonatorEngine engine;
+            engine.prepare (kFs);
+            const bool noPerNoteOct[tr::kMaxNotes] = {};
+            engine.setMode (/*globalAllOct=*/ false, noPerNoteOct);
+            SnapshotPublisher pub;
+            for (int warm = 0; warm < 10; ++warm)
+                engine.process (buf, cs, pub);
+            pub.read (plainSnap);
+        }
+        {
+            // v0.7: per-note toggle on the root slot only
+            ResonatorEngine engine;
+            engine.prepare (kFs);
+            const bool rootOnlyOct[tr::kMaxNotes] = { true, false, false, false };
+            engine.setMode (/*globalAllOct=*/ false, rootOnlyOct);
+            SnapshotPublisher pub;
+            for (int warm = 0; warm < 10; ++warm)
+                engine.process (buf, cs, pub);
+            pub.read (perNoteSnap);
+        }
+
+        report ("allOct: band h=1 at f (110)", std::abs (allOctSnap.bands[0].freq - 110.0f) < 0.01f,
+                "freq=" + num (allOctSnap.bands[0].freq, 6));
+        report ("allOct: band h=2 at 2f (220)", std::abs (allOctSnap.bands[1].freq - 220.0f) < 0.01f,
+                "freq=" + num (allOctSnap.bands[1].freq, 6));
+        report ("allOct: band h=3 at 4f (440, not 330)",
+                std::abs (allOctSnap.bands[2].freq - 440.0f) < 0.01f
+                    && std::abs (allOctSnap.bands[2].freq - 330.0f) > 1.0f,
+                "freq=" + num (allOctSnap.bands[2].freq, 6));
+        report ("plain: band h=3 at 3f (330, regression)",
+                std::abs (plainSnap.bands[2].freq - 330.0f) < 0.01f,
+                "freq=" + num (plainSnap.bands[2].freq, 6));
+        report ("allOct: bands h=1..3 active in snapshot",
+                allOctSnap.bands[0].active && allOctSnap.bands[1].active && allOctSnap.bands[2].active,
+                "active=" + std::to_string ((int) allOctSnap.bands[0].active)
+                    + std::to_string ((int) allOctSnap.bands[1].active)
+                    + std::to_string ((int) allOctSnap.bands[2].active));
+
+        // v0.7 per-note: root slot octave series, 3rd slot plain harmonics
+        report ("perNote: root h=2 at 2f (220)",
+                std::abs (perNoteSnap.bands[1].freq - 220.0f) < 0.01f,
+                "freq=" + num (perNoteSnap.bands[1].freq, 6));
+        report ("perNote: root h=3 at 4f (440, not 330)",
+                std::abs (perNoteSnap.bands[2].freq - 440.0f) < 0.01f
+                    && std::abs (perNoteSnap.bands[2].freq - 330.0f) > 1.0f,
+                "freq=" + num (perNoteSnap.bands[2].freq, 6));
+        report ("perNote: 3rd h=2 stays at 2f (440)",
+                std::abs (perNoteSnap.bands[kMaxHarmonics + 1].freq - 440.0f) < 0.01f,
+                "freq=" + num (perNoteSnap.bands[kMaxHarmonics + 1].freq, 6));
+        report ("perNote: 3rd h=3 stays at 3f (660, not 880)",
+                std::abs (perNoteSnap.bands[kMaxHarmonics + 2].freq - 660.0f) < 0.01f
+                    && std::abs (perNoteSnap.bands[kMaxHarmonics + 2].freq - 880.0f) > 1.0f,
+                "freq=" + num (perNoteSnap.bands[kMaxHarmonics + 2].freq, 6));
+    }
+
+    // --- case G: audio follow (v0.7 NSDF/MPM v3): 220 Hz locks to pc 9, and a
+    // chord mixture (G2+D3+G3) does NOT lock the 98 Hz subharmonic ---
+    {
+        std::printf ("\nCase G: audio follow v3 (220 Hz -> pc 9 -> A-C-E, scale Major, root C, chord Minor)\n");
+        const int n = 72000;   // 1.5 s: detector warmup + confirmation leave ample margin
+
+        PitchFollowEngine pf;
+        pf.prepare (kFs, kBlock);
+
+        juce::AudioBuffer<float> buf (1, kBlock);
+        int lockSample = -1;
+        for (int start = 0; start < n; start += kBlock)
+        {
+            const int chunk = juce::jmin (kBlock, n - start);
+            for (int i = 0; i < chunk; ++i)
+                buf.getWritePointer (0)[i] = (float) (kAmp * std::sin (
+                    juce::MathConstants<double>::twoPi * kSineHz * (double) (start + i) / kFs));
+            pf.process (buf.getReadPointer (0), chunk);
+            if (lockSample < 0 && pf.getPitchClass() == 9)
+                lockSample = start + chunk;
+        }
+
+        const int pc = pf.getPitchClass();
+        report ("detector: 220 Hz locks to pc 9 (A)", pc == 9, "pc=" + std::to_string (pc));
+        // window is 1024 decimated samples (~85 ms) with a 256-sample hop:
+        // the lock must land well before 400 ms (3-measurement confirmation)
+        report ("detector locks fast (< 400 ms)", pc == 9 && lockSample >= 0 && lockSample < 19200,
+                "lockedAtSample=" + std::to_string (lockSample)
+                    + " (" + num (lockSample / kFs * 1000.0, 4) + " ms)");
+
+        if (pc == 9)
+        {
+            // exact processor-side diatonic harmonisation
+            int semis[tr::kMaxNotes] = {};
+            const int degree = followPcToSemitones (pc, /*scaleIdx=*/ 0, /*chordIdx=*/ 0, semis);
+            report ("diatonic degree of pc 9 in C-major is 5", degree == 5,
+                    "degree=" + std::to_string (degree));
+            report ("triad leaves the 7th slot disabled (-1)", semis[3] == -1,
+                    "semis[3]=" + std::to_string (semis[3]));
+
+            const double baseMidi = 12.0 * (3 + 1) + 0;   // C3 -> MIDI 48
+            ControlSnapshot cs;
+            for (int i = 0; i < tr::kMaxNotes; ++i)
+                cs.noteFreqs[i] = semis[i] < 0 ? 0.0f : (float) midiToFreq (baseMidi + semis[i]);
+
+            // push through the resonator and read the published snapshot
+            ResonatorEngine engine;
+            engine.prepare (kFs);
+            const bool noPerNoteOct[tr::kMaxNotes] = {};
+            engine.setMode (/*globalAllOct=*/ false, noPerNoteOct);
+            SnapshotPublisher pub;
+            buf.clear();
+            engine.process (buf, cs, pub);
+            Snapshot snap;
+            const bool got = pub.read (snap);
+
+            // A3 C4 E4, the disabled 7th slot must read exactly 0 Hz
+            const double expected[tr::kMaxNotes] = { 220.0, 261.63, 329.63, 0.0 };
+            bool within = got;
+            bool slot3Inactive = true;
+            std::string detail;
+            for (int i = 0; i < tr::kMaxNotes; ++i)
+            {
+                const double f = snap.noteFreqs[i];
+                within = within && std::abs (f - expected[i]) <= 3.0;
+                if (i == 3)
+                    for (int h = 0; h < kMaxHarmonics; ++h)
+                        slot3Inactive = slot3Inactive && ! snap.bands[i * kMaxHarmonics + h].active;
+                detail += (i ? ", " : "") + num (f, 8) + " Hz";
+            }
+            report ("snapshot fundamentals are A-C-E (+/-3 Hz), slot 4 at 0 Hz", within, detail);
+            report ("disabled slot: all its bands inactive in snapshot", slot3Inactive,
+                    "bands 30..39 all inactive");
+        }
+
+        // --- v0.7 chord case: G2 + D3 + G3 (98 + 147 + 196 Hz). The 98 Hz
+        // lag holds the strongest in-range NSDF maximum, but the picker must
+        // prefer the smaller lag (196 Hz reading) and the held pc must stay
+        // stable - no subharmonic lock, no flutter.
+        std::printf ("\nCase G2: audio follow on chord 98+147+196 Hz (no subharmonic lock)\n");
+        const double chordHz[3] = { 98.0, 147.0, 196.0 };
+        const double chordAmp[3] = { 0.15, 0.15, 0.6 };   // G3 dominant: its peak
+        // clears the 0.85*max bar; the 98 Hz peak stays the global max (temptation)
+        const int nc = 144000;   // 3 s
+
+        PitchFollowEngine pf2;
+        pf2.prepare (kFs, kBlock);
+
+        int stableFrom = -1;
+        int lastPc = -1;
+        double detected = 0.0;
+        bool pcChanged = false;
+        for (int start = 0; start < nc; start += kBlock)
+        {
+            const int chunk = juce::jmin (kBlock, nc - start);
+            for (int i = 0; i < chunk; ++i)
+            {
+                const double t = (double) (start + i) / kFs;
+                float s = 0.0f;
+                for (int k = 0; k < 3; ++k)
+                    s += (float) (chordAmp[k] * std::sin (
+                        juce::MathConstants<double>::twoPi * chordHz[k] * t));
+                buf.getWritePointer (0)[i] = s;
+            }
+            pf2.process (buf.getReadPointer (0), chunk);
+
+            const int cur = pf2.getPitchClass();
+            if (cur != lastPc)
+            {
+                if (lastPc >= 0 && cur >= 0 && start > nc / 2)
+                    pcChanged = true;   // a flip in the second half = flutter
+                if (cur >= 0 && stableFrom < 0)
+                    stableFrom = start;
+                lastPc = cur;
+            }
+        }
+        detected = pf2.getDetectedHz();
+
+        const bool notSubharmonic = std::abs (detected - 98.0) > 6.0
+                                 && std::abs (detected - 49.0) > 6.0;
+        const bool expectedNote = std::abs (detected - 196.0) <= 6.0
+                               || std::abs (detected - 147.0) <= 6.0;
+        report ("chord: no subharmonic lock (f0 not 98/49 Hz)", notSubharmonic,
+                "f0=" + num (detected, 6) + " Hz, pc=" + std::to_string (lastPc));
+        report ("chord: locks D3/G3 (147 or 196 Hz, +/-6)", expectedNote,
+                "f0=" + num (detected, 6) + " Hz");
+        report ("chord: pc stable over the second half (no flutter)", ! pcChanged && lastPc >= 0,
+                "pc=" + std::to_string (lastPc) + ", lockedAt="
+                    + (stableFrom < 0 ? std::string ("never") : num (stableFrom / kFs * 1000.0, 4) + " ms"));
+    }
+
+    // --- case H: BPM-sync rate mapping (v0.5): rate index 1 ("2/1") -> 8 beats ---
+    {
+        std::printf ("\nCase H: BPM-sync rate mapping (rate 1 = 2/1 -> 8 beats @ 120 BPM)\n");
+        SquashEngine squash;
+        squash.prepare (kFs, kBlock);
+        squash.setParams (6.0f, 18.0f, 1.0f, 0.0f, 0.0f, /*sync=*/ 1, /*rate=*/ 1,
+                          10.0f, 150.0f, /*on=*/ true);
+
+        const double bpm = 120.0;
+        const double secPerBeat = 60.0 / bpm;
+        const double expectedPeriod = 8.0 * secPerBeat * kFs;   // 8 beats in samples = 192000
+        const int n = 240640;   // 470 blocks: two retrigs (t=0 and t=192000)
+
+        juce::AudioBuffer<float> buf (1, kBlock);
+        int edgeBlocks[8] = {};
+        int numEdges = 0;
+        float prevEnv = 0.0f;
+        for (int start = 0; start < n; start += kBlock)
+        {
+            // envelope retrigs regardless of content; keep the buffer warm
+            buf.copyFrom (0, 0, input1s.data(), kBlock);
+            const double ppq = (double) start / (secPerBeat * kFs);
+            squash.process (buf, /*noteOnHit=*/ false, bpm, ppq, /*playheadValid=*/ true);
+
+            const float env = squash.env.load (std::memory_order_relaxed);
+            if (env > prevEnv + 0.05f && numEdges < 8)
+                edgeBlocks[numEdges++] = start / kBlock;
+            prevEnv = env;
+        }
+
+        report ("two envelope retrigs observed", numEdges >= 2,
+                "edges=" + std::to_string (numEdges));
+        if (numEdges >= 2)
+        {
+            const int measured = (edgeBlocks[1] - edgeBlocks[0]) * kBlock;
+            report ("period == 8 beats (192000 samples, tol 2048)",
+                    std::abs ((double) measured - expectedPeriod) <= 2048.0,
+                    "measured=" + std::to_string (measured)
+                        + ", expected=" + num (expectedPeriod, 8));
+        }
+    }
+
+    // --- case I: MIDI follow end-to-end through the real processor (v0.6) ---
+    // Regression for "MIDI follow does nothing": instantiate the full
+    // TonalResonatorAudioProcessor (no host), drive its processBlock with a
+    // MidiBuffer and verify the published FollowInfo pitch classes.
+    // Note: follow harmonisation is DIATONIC (degree d -> d, d+2, d+4 [, d+6]);
+    // the chord parameter only selects triad vs 7th in follow mode.
+    {
+        std::printf ("\nCase I: processor MIDI follow (C3 -> diatonic C-E-G pc {0,4,7}; D -> {2,5,9}; m7 adds slot 4)\n");
+        TonalResonatorAudioProcessor proc;
+        proc.prepareToPlay (kFs, kBlock);
+
+        // v0.7 contract: 46 parameters, invert removed, bias + per-note allOct in
+        report ("parameter count == 46 (v0.7)",
+                proc.getParameters().size() == 46,
+                "count=" + std::to_string (proc.getParameters().size()));
+        report ("ids: invert gone, bias + allOctRoot..Seventh present",
+                proc.apvts.getParameter ("invert") == nullptr
+                    && proc.apvts.getParameter (tr::ids::bias) != nullptr
+                    && proc.apvts.getParameter (tr::ids::allOctRoot) != nullptr
+                    && proc.apvts.getParameter (tr::ids::allOctSeventh) != nullptr,
+                "invert=" + std::string (proc.apvts.getParameter ("invert") == nullptr ? "null" : "PRESENT"));
+
+        // host-less parameter set: normalised value via the parameter's range
+        auto setChoice = [&proc] (const char* id, float rawIndex)
+        {
+            if (auto* p = proc.apvts.getParameter (id))
+            {
+                const float norm = p->getNormalisableRange().convertTo0to1 (rawIndex);
+                p->setValueNotifyingHost (norm);
+            }
+        };
+        setChoice ("follow", 1.0f);   // Follow Mode = MIDI (choice index 1)
+
+        juce::AudioBuffer<float> buf (2, kBlock);
+        buf.clear();
+
+        // note C3 (60) on; follow = MIDI, root C, scale Major, chord Minor (triad)
+        juce::MidiBuffer midi;
+        midi.addEvent (juce::MidiMessage::noteOn (1, 60, 0.8f), 0);
+        proc.processBlock (buf, midi);
+        midi.clear();
+        for (int b = 0; b < 3; ++b)   // settle (vel-0 handling, LIFO stack)
+            proc.processBlock (buf, midi);
+
+        auto& fi = proc.getFollowInfo();
+        const int pcC[tr::kMaxNotes] = { fi.pc[0].load(), fi.pc[1].load(),
+                                         fi.pc[2].load(), fi.pc[3].load() };
+        report ("MIDI 60: pc {0,4,7}, 7th slot -1 (C-E-G triad)",
+                pcC[0] == 0 && pcC[1] == 4 && pcC[2] == 7 && pcC[3] == -1,
+                "pc={" + std::to_string (pcC[0]) + "," + std::to_string (pcC[1]) + ","
+                    + std::to_string (pcC[2]) + "," + std::to_string (pcC[3]) + "}");
+        report ("follow degree published (0 = tonic)", fi.degree.load() == 0,
+                "degree=" + std::to_string (fi.degree.load()));
+
+        // velocity-0 note-on acts as note off (FL-style), then D3 (62)
+        midi.addEvent (juce::MidiMessage::noteOn (1, 60, 0.0f), 0);
+        midi.addEvent (juce::MidiMessage::noteOn (1, 62, 0.8f), 0);
+        proc.processBlock (buf, midi);
+        midi.clear();
+        proc.processBlock (buf, midi);
+
+        const int pcD[tr::kMaxNotes] = { fi.pc[0].load(), fi.pc[1].load(),
+                                         fi.pc[2].load(), fi.pc[3].load() };
+        report ("MIDI 62: pc {2,5,9} (D-F-A)", pcD[0] == 2 && pcD[1] == 5 && pcD[2] == 9,
+                "pc={" + std::to_string (pcD[0]) + "," + std::to_string (pcD[1]) + ","
+                    + std::to_string (pcD[2]) + "," + std::to_string (pcD[3]) + "}");
+
+        // switch the chord to m7 while the note is held: the 4th slot goes live
+        setChoice ("chord", 7.0f);   // m7 = choice index 7
+        proc.processBlock (buf, midi);
+
+        const int pcD7[tr::kMaxNotes] = { fi.pc[0].load(), fi.pc[1].load(),
+                                          fi.pc[2].load(), fi.pc[3].load() };
+        report ("MIDI 62 + m7: pc {2,5,9,0} (D-F-A-C, 4th slot live)",
+                pcD7[0] == 2 && pcD7[1] == 5 && pcD7[2] == 9 && pcD7[3] == 0,
+                "pc={" + std::to_string (pcD7[0]) + "," + std::to_string (pcD7[1]) + ","
+                    + std::to_string (pcD7[2]) + "," + std::to_string (pcD7[3]) + "}");
+
+        report ("no NaN in processor output", ! hasNaN (std::vector<float> (
+                    buf.getReadPointer (0), buf.getReadPointer (0) + kBlock)),
+                "scanned last block");
+    }
+
+    // --- case J: bias (v0.7) shifts the clipper operating point ---
+    // bias must enter the wet path (asymmetric clipping, even harmonics) while
+    // the ceiling invariant and the wet-path DC blocker keep the output
+    // bounded and DC-free.
+    {
+        std::printf ("\nCase J: bias 0.9 (drive 6 dB, squash 18 dB, shape 1.0, sync Free)\n");
+        SessionParams p;
+        p.drive = 6.0f; p.squash = 18.0f; p.shape = 1.0f; p.bias = 0.9f;
+        SessionParams p0;
+        p0.drive = 6.0f; p0.squash = 18.0f; p0.shape = 1.0f;   // bias 0 reference
+
+        const auto r  = runSession (p, input1s);
+        const auto r0 = runSession (p0, input1s);
+        const float t = std::pow (10.0f, -18.0f / 20.0f);
+        const int skip = 4800;   // 100 ms: let depth/drive/bias smoothing converge
+
+        report ("no NaN", ! hasNaN (r.out), "scanned 48000 samples");
+
+        const float peak = maxAbs (r.out, skip, (int) r.out.size());
+        report ("|y| <= t * 1.05 (ceiling holds with bias)",
+                peak <= t * 1.05f,
+                "peak=" + num (peak) + ", t=" + num (t) + ", limit=" + num (t * 1.05f));
+
+        const double ratio = windowRmsRatio (r.out, skip, (int) r.out.size(), 2400);
+        report ("RMS stable over 50 ms windows (< 3x)",
+                ratio < 3.0,
+                "max/min=" + num (ratio, 3));
+
+        // bias must actually change the wet signal (asymmetric operating point)
+        float maxDiff = 0.0f;
+        for (int i = skip; i < (int) r.out.size(); ++i)
+            maxDiff = juce::jmax (maxDiff, std::abs (r.out[(size_t) i] - r0.out[(size_t) i]));
+        report ("bias audibly changes the curve (maxDiff > 0.01 vs bias 0)",
+                maxDiff > 0.01f,
+                "maxDiff=" + num (maxDiff, 4));
+
+        // the wet-path DC blocker must keep the biased output DC-free
+        double mean = 0.0;
+        for (int i = skip; i < (int) r.out.size(); ++i)
+            mean += r.out[(size_t) i];
+        mean /= (double) ((int) r.out.size() - skip);
+        report ("output DC-free after blocker (|mean| < 0.005)", std::abs (mean) < 0.005,
+                "mean=" + num (mean, 6));
+    }
+
+    std::printf ("\n%s (%d failure(s))\n", g_failures == 0 ? "ALL PASS" : "FAILURES PRESENT", g_failures);
+    return g_failures == 0 ? 0 : 1;
+}

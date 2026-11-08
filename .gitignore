@@ -2,3 +2,5 @@ build/
 .vs/
 out/
 *.user
+tests/obj/
+tests/sine_test.exe
