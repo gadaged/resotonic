@@ -23,6 +23,10 @@
 // fallback with re-arm hysteresis (retrigs on every 250 ms transient, single
 // trigger on a steady tone), audio-follow octave hysteresis (30-cent octave
 // candidates need 2x confidence + 5 confirmations, changed pc pinned 300 ms).
+// v0.10: Note-mode pitch retrig - a legato note change (220 -> 262 Hz, 30 ms
+// crossfade, constant amplitude, no MIDI) retrigs via the pitch detector,
+// which now runs whenever Sync = Note (case P); the crush scope frames
+// (input = raw input, crushed = after the crush stage; case Q).
 // Built standalone with cl + JUCE sources; NOT part of the plugin CMake.
 
 #include <cmath>
@@ -105,7 +109,7 @@ SessionResult runSession (const SessionParams& p, const std::vector<float>& inpu
     {
         const int chunk = juce::jmin (kBlock, n - start);
         buf.copyFrom (0, 0, input.data() + start, chunk);
-        squash.process (buf, /*noteOnHit=*/ false, /*bpm=*/ 120.0, 0.0, /*playheadValid=*/ false);
+        squash.process (buf, /*noteOnHit=*/ false, /*pitchChanged=*/ false, /*bpm=*/ 120.0, 0.0, /*playheadValid=*/ false);
         std::copy_n (buf.getReadPointer (0), (size_t) chunk, r.out.data() + start);
     }
     return r;
@@ -171,7 +175,7 @@ int main()
     const auto input1s = makeSine (48000);
     const auto input2s = makeSine (96000);
 
-    std::printf ("Resotonic v0.8 offline sine test (fs=%.0f, block=%d, sine %.0f Hz amp %.2f)\n",
+    std::printf ("Resotonic v0.10 offline sine test (fs=%.0f, block=%d, sine %.0f Hz amp %.2f)\n",
                  kFs, kBlock, kSineHz, kAmp);
 
     // --- case A: bypass transparency (drive 0, squash 0 -> w == 0) ---
@@ -286,7 +290,7 @@ int main()
             buf.copyFrom (0, 0, input1s.data() + start, chunk);
             crush.process (buf);
             engine.process (buf, cs, pub);
-            squash.process (buf, /*noteOnHit=*/ false, 120.0, 0.0, /*playheadValid=*/ false);
+            squash.process (buf, /*noteOnHit=*/ false, /*pitchChanged=*/ false, 120.0, 0.0, /*playheadValid=*/ false);
             std::copy_n (buf.getReadPointer (0), (size_t) chunk, out.data() + start);
         }
 
@@ -592,7 +596,7 @@ int main()
             // envelope retrigs regardless of content; keep the buffer warm
             buf.copyFrom (0, 0, input1s.data(), kBlock);
             const double ppq = (double) start / (secPerBeat * kFs);
-            squash.process (buf, /*noteOnHit=*/ false, bpm, ppq, /*playheadValid=*/ true);
+            squash.process (buf, /*noteOnHit=*/ false, /*pitchChanged=*/ false, bpm, ppq, /*playheadValid=*/ true);
 
             const float env = squash.env.load (std::memory_order_relaxed);
             if (env > prevEnv + 0.05f && numEdges < 8)
@@ -998,7 +1002,7 @@ int main()
             {
                 const int chunk = juce::jmin (kBlock, n - start);
                 buf.copyFrom (0, 0, input.data() + start, chunk);
-                squash.process (buf, midiOnFirstBlock && start == 0, 120.0, 0.0, false);
+                squash.process (buf, midiOnFirstBlock && start == 0, /*pitchChanged=*/ false, 120.0, 0.0, false);
                 const float env = squash.env.load (std::memory_order_relaxed);
                 if (armed && env > 0.6f)
                 {
@@ -1087,6 +1091,159 @@ int main()
         report ("non-octave change (330 Hz) still tracks",
                 pcE == 4 && std::abs (hzE - 330.0) <= 6.0,
                 "pc=" + std::to_string (pcE) + ", f0=" + num (hzE, 6) + " Hz");
+    }
+
+    // --- case P: Note-mode pitch retrig (v0.10). A legato note change (220 ->
+    // 262 Hz, 30 ms linear crossfade, CONSTANT amplitude - no attack to see)
+    // must retrig the envelope through the pitch detector, which since v0.10
+    // runs whenever Sync = Note even with Follow = Off and no MIDI. The old
+    // build only saw the single onset transient (count 1). The linear-ramp
+    // crossfade keeps the instantaneous peak at kAmp on both sides, so the
+    // fade itself never clears the transient detector's 1.15x gate. The
+    // engine-level merge (a note change AND a transient in one block = one
+    // retrig) is covered by case N: pitchChanged=false there must leave the
+    // 8-transient count bit-identical to v0.9. ---
+    {
+        std::printf ("\nCase P: sync Note, no MIDI: legato 220 -> 262 Hz (30 ms fade, flat amp) retrigs >= 2\n");
+        TonalResonatorAudioProcessor proc;
+        proc.prepareToPlay (kFs, kBlock);
+
+        auto setParam = [&proc] (const char* id, float rawValue)
+        {
+            if (auto* p = proc.apvts.getParameter (id))
+                p->setValueNotifyingHost (p->getNormalisableRange().convertTo0to1 (rawValue));
+        };
+        setParam ("sync", 2.0f);       // Note: transient fallback + pitch retrig
+        setParam ("drive", 6.0f);
+        setParam ("squash", 18.0f);
+        setParam ("shape", 1.0f);
+        setParam ("follow", 0.0f);     // Off: the detector must run for Sync = Note alone
+
+        const int n = 72000;           // 1.5 s
+        const int fadeStart = 33600;   // 0.70 s
+        const int fadeLen   = 1440;    // 30 ms
+
+        juce::AudioBuffer<float> buf (2, kBlock);
+        buf.clear();
+        juce::MidiBuffer midi;
+        int count = 0;
+        bool armed = true;
+        std::vector<double> times;
+        for (int start = 0; start < n; start += kBlock)
+        {
+            const int chunk = juce::jmin (kBlock, n - start);
+            for (int i = 0; i < chunk; ++i)
+            {
+                const int g = start + i;
+                const double t = (double) g / kFs;
+                float a;
+                if (g < fadeStart)
+                    a = (float) (kAmp * std::sin (juce::MathConstants<double>::twoPi * 220.0 * t));
+                else if (g < fadeStart + fadeLen)
+                {
+                    const float f = (float) (g - fadeStart) / (float) fadeLen;
+                    a = (float) (kAmp * ((1.0 - f) * std::sin (juce::MathConstants<double>::twoPi * 220.0 * t)
+                                         + f * std::sin (juce::MathConstants<double>::twoPi * 262.0 * t)));
+                }
+                else
+                    a = (float) (kAmp * std::sin (juce::MathConstants<double>::twoPi * 262.0 * t));
+                buf.getWritePointer (0)[i] = a;
+                buf.getWritePointer (1)[i] = a;
+            }
+            proc.processBlock (buf, midi);
+
+            const float env = proc.getSquashMeters().env.load (std::memory_order_relaxed);
+            if (armed && env > 0.6f)
+            {
+                times.push_back ((double) start / kFs * 1000.0);
+                ++count;
+                armed = false;
+            }
+            else if (! armed && env < 0.3f)
+            {
+                armed = true;
+            }
+        }
+
+        std::string detail = "count=" + std::to_string (count) + " at";
+        for (size_t k = 0; k < times.size(); ++k)
+            detail += " " + num (times[k], 4) + " ms";
+        report ("legato pair retrigs >= 2 in 1.5 s (onset + note change)", count >= 2, detail);
+    }
+
+    // --- case Q: crush scope (v0.10). The published frame carries the last
+    // 160 samples of the raw input and of the signal after the crush stage.
+    // Stage on (Post, heavy bit crush): crushed differs from input. Stage
+    // off: crushed == input bit-exact (honest "does nothing"). ---
+    {
+        std::printf ("\nCase Q: crush scope taps (input tail exact; crushed differs on / equals off)\n");
+        TonalResonatorAudioProcessor proc;
+        proc.prepareToPlay (kFs, kBlock);
+
+        auto setParam = [&proc] (const char* id, float rawValue)
+        {
+            if (auto* p = proc.apvts.getParameter (id))
+                p->setValueNotifyingHost (p->getNormalisableRange().convertTo0to1 (rawValue));
+        };
+        setParam ("crushOn", 1.0f);
+        setParam ("crushBits", 3.0f);    // heavy quantisation
+        setParam ("crushMix", 100.0f);
+        setParam ("crushPos", 1.0f);     // Post
+
+        const int numBlocks = 12;
+        juce::AudioBuffer<float> buf (2, kBlock);
+        juce::MidiBuffer midi;
+        auto fillSine = [&buf] (int blockIndex)
+        {
+            for (int i = 0; i < kBlock; ++i)
+            {
+                const double t = (double) (blockIndex * kBlock + i) / kFs;
+                const float a = (float) (kAmp * std::sin (
+                    juce::MathConstants<double>::twoPi * 220.0 * t));
+                buf.getWritePointer (0)[i] = a;
+                buf.getWritePointer (1)[i] = a;
+            }
+        };
+        for (int b = 0; b < numBlocks; ++b)
+        {
+            fillSine (b);
+            proc.processBlock (buf, midi);
+        }
+
+        CrushScopeFrame frame;
+        const bool got = proc.getCrushScope().read (frame);
+
+        bool inputOk = got;
+        float inMaxErr = 0.0f;
+        for (int i = 0; i < 160; ++i)
+        {
+            const double t = (double) (numBlocks * kBlock - 160 + i) / kFs;
+            const float expected = (float) (kAmp * std::sin (
+                juce::MathConstants<double>::twoPi * 220.0 * t));
+            inMaxErr = juce::jmax (inMaxErr, std::abs (frame.input[i] - expected));
+            inputOk = inputOk && std::abs (frame.input[i] - expected) < 1.0e-5f;
+        }
+        report ("scope input tap == raw input tail (last 160)", inputOk,
+                "maxErr=" + num (inMaxErr, 3));
+
+        float crushDiff = 0.0f;
+        for (int i = 0; i < 160; ++i)
+            crushDiff = juce::jmax (crushDiff, std::abs (frame.input[i] - frame.crushed[i]));
+        report ("crush on: crushed differs from input (maxDiff > 0.05)", crushDiff > 0.05f,
+                "maxDiff=" + num (crushDiff, 4));
+
+        setParam ("crushOn", 0.0f);      // stage off: crushed must equal the input
+        for (int b = 0; b < 4; ++b)
+        {
+            fillSine (numBlocks + b);
+            proc.processBlock (buf, midi);
+        }
+        const bool got2 = proc.getCrushScope().read (frame);
+        bool identical = got2;
+        for (int i = 0; i < 160; ++i)
+            identical = identical && frame.input[i] == frame.crushed[i];
+        report ("crush off: crushed == input (bit-exact)", identical,
+                got2 ? "compared 160 samples" : "no frame published");
     }
 
     std::printf ("\n%s (%d failure(s))\n", g_failures == 0 ? "ALL PASS" : "FAILURES PRESENT", g_failures);

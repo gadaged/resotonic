@@ -63,7 +63,7 @@ foreach ($f in $files) {
   }
 }
 
-if ($files.Count -ne 24) { Write-Host ('  [FAIL] expected 24 preset files, found ' + $files.Count); $fail++ }
+if ($files.Count -ne 30) { Write-Host ('  [FAIL] expected 30 preset files, found ' + $files.Count); $fail++ }
 
 if ($fail -eq 0) {
   Write-Host ('ALL PRESETS OK (' + $files.Count + ' files x ' + $expected.Count + ' params)')

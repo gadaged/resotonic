@@ -2,6 +2,8 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
+#include <functional>
+
 #include "PluginProcessor.h"
 #include "Parameters.h"
 #include "GUI/LookAndFeel.h"
@@ -10,6 +12,7 @@
 #include "GUI/SpectrumView.h"
 #include "GUI/LevelMeter.h"
 #include "GUI/TransferView.h"
+#include "GUI/CrushScopeView.h"
 
 //==============================================================================
 // The whole UI content at the fixed 960x640 design size. The editor keeps this
@@ -29,6 +32,91 @@ private:
     const TonalLookAndFeel& lnfRef;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (EditorCanvas)
+};
+
+//==============================================================================
+// Bitmap-font plugin title ("RESOTONIC", pixel size 3) in the accent colour.
+// Paints from the live palette, so theme/accent switches restyle it for free.
+class PixelTitle : public juce::Component
+{
+public:
+    PixelTitle() = default;
+
+    void paint (juce::Graphics& g) override
+    {
+        TonalLookAndFeel::drawPixelTextCentred (g, getLocalBounds().toFloat(),
+            "RESOTONIC", 3.0f, juce::Colour (trgui::pal (*this).accent));
+    }
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PixelTitle)
+};
+
+//==============================================================================
+// Header micro-control: click flips dark / light; the pixel caption shows the
+// current mode. The click itself is handled by the editor (see onClick).
+class ThemeToggle : public juce::Component,
+                    public juce::SettableTooltipClient
+{
+public:
+    explicit ThemeToggle (const TonalLookAndFeel& lnfRef) : lnf (lnfRef)
+    {
+        setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    }
+
+    std::function<void()> onClick;
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto& pal = trgui::pal (*this);
+        const auto r = getLocalBounds().toFloat();
+        g.setColour (juce::Colour (pal.inset));
+        g.fillRoundedRectangle (r, 3.0f);
+        g.setColour (juce::Colour (pal.frame));
+        g.drawRoundedRectangle (r.reduced (0.5f), 3.0f, 1.0f);
+        TonalLookAndFeel::drawPixelTextCentred (g, r, lnf.isLightTheme() ? "LIGHT" : "DARK",
+                                                1.0f, juce::Colour (pal.text));
+    }
+
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        if (onClick != nullptr && e.mouseWasClicked())
+            onClick();
+    }
+
+private:
+    const TonalLookAndFeel& lnf;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ThemeToggle)
+};
+
+//==============================================================================
+// Header micro-control: the current accent colour as a small swatch; every
+// click cycles to the next entry of trgui::kAccents (editor handles it).
+class AccentSwatch : public juce::Component,
+                     public juce::SettableTooltipClient
+{
+public:
+    AccentSwatch() { setMouseCursor (juce::MouseCursor::PointingHandCursor); }
+
+    std::function<void()> onClick;
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto& pal = trgui::pal (*this);
+        const auto r = getLocalBounds().toFloat().reduced (1.0f);
+        g.setColour (juce::Colour (pal.accent));
+        g.fillRoundedRectangle (r, 2.0f);
+        g.setColour (juce::Colour (pal.frame));
+        g.drawRoundedRectangle (r.reduced (0.5f), 2.0f, 1.0f);
+    }
+
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        if (onClick != nullptr && e.mouseWasClicked())
+            onClick();
+    }
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AccentSwatch)
 };
 
 //==============================================================================
@@ -52,14 +140,15 @@ public:
 
     void paint (juce::Graphics& g) override
     {
+        const auto& pal = trgui::pal (*this);
         auto r = getLocalBounds().toFloat();
-        g.setColour (juce::Colour (trgui::inset));
+        g.setColour (juce::Colour (pal.inset));
         g.fillRoundedRectangle (r, 3.0f);
 
         const float v = juce::jlimit (0.0f, 1.0f, meters.env.load (std::memory_order_relaxed));
         if (v > 0.005f)
         {
-            g.setColour (juce::Colour (trgui::accent));
+            g.setColour (juce::Colour (pal.accent));
             g.fillRoundedRectangle (r.removeFromLeft (r.getWidth() * v), 3.0f);
         }
     }
@@ -106,6 +195,7 @@ public:
     void paint (juce::Graphics& g) override
     {
         const auto r = getLocalBounds().toFloat();
+        const auto faint = juce::Colour (trgui::pal (*this).faint);
         for (int i = 0; i < tr::kMaxNotes; ++i)
         {
             const bool active = pc[i] >= 0 && pc[i] < 12;
@@ -115,7 +205,7 @@ public:
                 r.getWidth() * 0.5f, 9.0f);
             TonalLookAndFeel::drawPixelTextCentred (g, cell,
                 active ? tr::kNoteNames[pc[i]] : "-", 1.0f,
-                juce::Colour (active ? tr::kRoleColours[i] : trgui::faint));
+                active ? juce::Colour (tr::kRoleColours[i]) : faint);
         }
     }
 
@@ -142,31 +232,42 @@ public:
 private:
     void timerCallback() override;
     void applySyncEnableState();
-    void applyTargetEnableState();
+    void applyTargetEnableState (bool force = false);
     void updateScaleEnableState();
-    void updateNotesEnableState();
-    void updateFollowHint();
+    void updateNotesEnableState (bool force = false);
     void syncPresetSelection();
     void fillComboFromParameter (juce::ComboBox& box, const char* paramID);
     void setTooltips();
+
+    // Theme / accent (v0.10): applies to the LnF, persists as APVTS state
+    // properties ("theme", "accent") and repaints everything.
+    void applyUiTheme (bool lightTheme, int accentIndex);
+    void persistUiTheme();
+
+    // CHORD SOURCE (v0.10): the MIDI follow mode is cut from the UI, the 3-choice
+    // parameter stays. The combo maps Off/Audio onto parameter indices 0/2.
+    void applyChordSourceSelection();
+    void syncChordSource();
 
     TonalResonatorAudioProcessor& processorRef;
     TonalLookAndFeel lnf;
     EditorCanvas canvas;   // all controls live in here (declared before them)
 
-    juce::Label titleLabel, subtitleLabel;
+    // Header: pixel title, subtitle, presets, theme / accent micro-controls.
+    PixelTitle titleLabel;
+    juce::Label subtitleLabel;
     juce::ComboBox presetBox;
+    ThemeToggle themeToggle { lnf };
+    AccentSwatch accentSwatch;
 
     SpectrumView spectrumView;
     LevelMeter meter;
 
     // HARMONY
-    juce::ComboBox keyBox, targetBox, scaleBox, chordBox, followBox;   // follow: Off / MIDI / Audio
+    juce::ComboBox keyBox, targetBox, scaleBox, chordBox, followBox;   // follow: Off / Audio (UI)
     juce::Label followLabel;      // pixel caption above the chord source combo
-    juce::Label followHintLabel;  // context hint: non-chord target / no MIDI input
     Knob octaveKnob { "OCTAVE", Knob::Size::M };
     FollowInfoView followInfoView;
-    tr::FollowInfo& followInfoRef;   // shared reference for the MIDI-idle hint
 
     // NOTES (v0.9: plain 4-column grid - role label over a GAIN knob (M) with
     // an "AO" LED under it. FINE/SPREAD live on the spectrum nodes, so there
@@ -202,6 +303,7 @@ private:
     Knob outputKnob { "OUTPUT", Knob::Size::L };
 
     // Row 2: FILTER / BITCRUSH / SQUASH scope
+    juce::Label filterPreResLabel;   // "PRE-RES" pixel caption: the filter feeds the resonator
     juce::ComboBox filterTypeBox;
     Knob filterFreqKnob { "FREQ", Knob::Size::M };
     Knob filterQKnob    { "RES",  Knob::Size::M };
@@ -211,6 +313,7 @@ private:
     LedPill crushOnButton;    // LED toggle in the section title
     LedPill crushPosButton;   // LED PRE/POST switch (captions both sides)
     TransferView transferView;
+    CrushScopeView crushScopeView;   // mini bitcrush scope (publisher set in the ctor)
 
     juce::TooltipWindow tooltipWindow { nullptr, 400 };
 
@@ -220,8 +323,9 @@ private:
 
     // Attachments must come after the controls they bind. Knob parameters are
     // bound by Knob::attach() itself; only combos and bare buttons are here.
+    // The chord source combo is filled/written manually (see applyChordSourceSelection).
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment>
-        rootAttachment, targetAttachment, scaleAttachment, chordAttachment, followAttachment,
+        rootAttachment, targetAttachment, scaleAttachment, chordAttachment,
         syncAttachment, rateAttachment, filterTypeAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>
         allOctAttachment, squashOnAttachment, crushOnAttachment, crushPosAttachment;
@@ -244,7 +348,6 @@ private:
     // Cached enable-state inputs (timer-guarded so nothing churns at 30 Hz).
     bool notesChordTarget = true;
     int lastTarget = -1;
-    int lastFollowHint = -1;   // 0 = hidden, 1 = non-chord hint, 2 = no-MIDI hint
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (TonalResonatorAudioProcessorEditor)
 };

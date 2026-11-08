@@ -17,7 +17,9 @@ Knob::Knob (const juce::String& labelText, Size knobSize)
 
     valueLabel.setFont (juce::Font (juce::FontOptions (11.0f)));
     valueLabel.setJustificationType (juce::Justification::centred);
-    valueLabel.setColour (juce::Label::textColourId, juce::Colour (trgui::value));
+    // drawLabel resolves "trValueText" against the live palette, so theme /
+    // accent switches restyle the readout with no per-knob bookkeeping.
+    valueLabel.getProperties().set ("trValueText", 1);
     if (size != Size::S)
     {
         addAndMakeVisible (valueLabel);
@@ -60,7 +62,8 @@ void Knob::setPixelKnob (bool pixel)
 void Knob::paint (juce::Graphics& g)
 {
     const auto captionRect = getLocalBounds().toFloat().removeFromBottom ((float) captionRowHeight);
-    const auto colour = juce::Colour (isEnabled() ? trgui::muted : trgui::faint);
+    const auto& pal = trgui::pal (*this);
+    const auto colour = juce::Colour (isEnabled() ? pal.muted : pal.faint);
     TonalLookAndFeel::drawPixelTextCentred (g, captionRect, captionText, 1.0f, colour);
 }
 

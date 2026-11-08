@@ -1,7 +1,5 @@
 #include "Squash.h"
 
-#include "Squash.h"
-
 namespace tr
 {
 
@@ -89,7 +87,7 @@ void SquashEngine::setParams (float driveDb, float squashDb, float shapeVal, flo
     onT = on;
 }
 
-void SquashEngine::process (juce::AudioBuffer<float>& buffer, bool noteOnHit,
+void SquashEngine::process (juce::AudioBuffer<float>& buffer, bool noteOnHit, bool pitchChanged,
                             double bpm, double ppqPosition, bool playheadValid)
 {
     const int numSamples  = buffer.getNumSamples();
@@ -177,7 +175,10 @@ void SquashEngine::process (juce::AudioBuffer<float>& buffer, bool noteOnHit,
                 }
                 else
                 {
-                    if (i == 0 && start == 0 && noteOnHit)   // one retrig per block, not per chunk
+                    // v0.10: MIDI note-on OR a detected pitch-class change
+                    // retrig; both flags are block-level, so at most one retrig
+                    // per block (a note change and its attack merge into one)
+                    if (i == 0 && start == 0 && (noteOnHit || pitchChanged))   // one retrig per block, not per chunk
                         retrig = true;
                     // No MIDI note-on for >= 2 s: fall back to a transient
                     // detector so the pump also works on pure audio material.

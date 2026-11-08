@@ -349,6 +349,40 @@ struct FollowInfo
 };
 
 //==============================================================================
+// Crush scope: short input/crushed waveform pair for the GUI mini-view.
+// Triple-buffered like Snapshot; the crushed tap is taken after the crush
+// stage (pre or post position as configured).
+struct CrushScopeFrame
+{
+    float input[kMaxBands == 0 ? 1 : 160] = {};   // 160 samples ~= 3.3 ms @48k
+    float crushed[160] = {};
+};
+
+class CrushScopePublisher
+{
+public:
+    void publish (const CrushScopeFrame& f) noexcept
+    {
+        const int slot = (index.load (std::memory_order_relaxed) + 1) % 3;
+        slots[slot] = f;
+        index.store (slot, std::memory_order_release);
+    }
+
+    bool read (CrushScopeFrame& out) const noexcept
+    {
+        const int slot = index.load (std::memory_order_acquire);
+        if (slot < 0)
+            return false;
+        out = slots[slot];
+        return true;
+    }
+
+private:
+    std::atomic<int> index { -1 };
+    CrushScopeFrame slots[3] {};
+};
+
+//==============================================================================
 // Factory presets (implementation: Presets/PresetManager.cpp)
 class PresetManager
 {

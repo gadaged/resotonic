@@ -55,7 +55,13 @@ juce_add_binary_data(ResotonicPresets SOURCES
     Source/Presets/Data/SidechainFeel.xml
     Source/Presets/Data/NotchEQKey.xml
     Source/Presets/Data/RainChoir.xml
-    Source/Presets/Data/BitDrone.xml)
+    Source/Presets/Data/BitDrone.xml
+    Source/Presets/Data/WhiteRain.xml
+    Source/Presets/Data/NoiseSoprano.xml
+    Source/Presets/Data/ChromaticWash.xml
+    Source/Presets/Data/NoiseBass.xml
+    Source/Presets/Data/SineToSquare.xml
+    Source/Presets/Data/KickTuner.xml)
 
 target_sources(Resotonic PRIVATE
     Source/PluginProcessor.cpp

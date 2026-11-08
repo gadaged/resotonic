@@ -41,7 +41,7 @@ void run (const std::vector<float>& input, const char* label, int expect)
     {
         const int chunk = juce::jmin (kBlock, n - start);
         buf.copyFrom (0, 0, input.data() + start, chunk);
-        squash.process (buf, false, 120.0, 0.0, false);
+        squash.process (buf, false, false, 120.0, 0.0, false);
         const float env = squash.env.load (std::memory_order_relaxed);
         if (armed && env > 0.6f) { ++count; times.push_back ((double) start / kFs * 1000.0); armed = false; }
         else if (! armed && env < 0.3f) armed = true;

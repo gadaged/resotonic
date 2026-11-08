@@ -83,8 +83,9 @@ void LevelMeter::update()
 
 void LevelMeter::paint (juce::Graphics& g)
 {
-    g.fillAll (juce::Colour (trgui::plotBg));
-    g.setColour (juce::Colour (trgui::frame));
+    const auto& pal = trgui::pal (*this);
+    g.fillAll (juce::Colour (pal.plotBg));
+    g.setColour (juce::Colour (pal.frame));
     g.drawRect (getLocalBounds(), 1);
 
     const auto r = getLocalBounds().toFloat().reduced (4.0f);
@@ -101,7 +102,7 @@ void LevelMeter::paint (juce::Graphics& g)
     {
         auto col = colRect.translated ((float) ch * (colW + gap), 0.0f);
 
-        g.setColour (juce::Colour (trgui::inset));
+        g.setColour (juce::Colour (pal.inset));
         g.fillRect (col);
 
         // Lit part of the column, clipped to the current RMS level.
@@ -123,11 +124,11 @@ void LevelMeter::paint (juce::Graphics& g)
         }
 
         const float yPeak = yForDb (channels[ch].peakDb, col);
-        g.setColour (juce::Colour (trgui::text));
+        g.setColour (juce::Colour (pal.text));
         g.fillRect (col.getX(), yPeak - 1.0f, colW, 2.0f);
 
         const bool clipLit = now < clipUntil[ch];
-        g.setColour (clipLit ? juce::Colour (trgui::red) : juce::Colour (0xff3a2020));
+        g.setColour (clipLit ? juce::Colour (pal.red) : juce::Colour (pal.red).withAlpha (0.30f));
         g.fillEllipse (col.getCentreX() - 2.5f, r.getY() + 0.5f, 5.0f, 5.0f);
     }
 }

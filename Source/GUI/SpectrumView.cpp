@@ -72,6 +72,12 @@ void SpectrumView::resized()
     curvesDirty = true;
 }
 
+void SpectrumView::themeChanged()
+{
+    bakeGridImage();
+    repaint();
+}
+
 // Grid lines, decade labels and the border are static per size: bake them into
 // an image once here, paint() just blits it (no per-frame line/text work).
 void SpectrumView::bakeGridImage()
@@ -85,8 +91,9 @@ void SpectrumView::bakeGridImage()
 
     gridImage = juce::Image (juce::Image::ARGB, bounds.getWidth(), bounds.getHeight(), true);
     juce::Graphics g (gridImage);
-    g.fillAll (juce::Colour (trgui::plotBg));
-    g.setColour (juce::Colour (trgui::frame));
+    const auto& pal = trgui::pal (*this);
+    g.fillAll (juce::Colour (pal.plotBg));
+    g.setColour (juce::Colour (pal.frame));
     g.drawRect (bounds, 1);
 
     float markX[10] = {};
@@ -107,7 +114,7 @@ void SpectrumView::bakeGridImage()
     }
 
     g.setFont (juce::Font (juce::FontOptions (10.0f)));
-    g.setColour (juce::Colour (trgui::faint));
+    g.setColour (juce::Colour (pal.faint));
     for (int i = 0; i < 10; ++i)
         g.drawText (decadeLabels[i],
                     juce::Rectangle<float> (markX[i] - 24.0f, plotRect.getBottom() - 14.0f,
@@ -609,20 +616,21 @@ void SpectrumView::mouseWheelMove (const juce::MouseEvent& e,
 //==============================================================================
 void SpectrumView::paint (juce::Graphics& g)
 {
+    const auto& pal = trgui::pal (*this);
     if (gridImage.isValid())
         g.drawImageAt (gridImage, 0, 0);   // baked grid + labels + border
     else
-        g.fillAll (juce::Colour (trgui::plotBg));
+        g.fillAll (juce::Colour (pal.plotBg));
     if (plotRect.isEmpty())
         return;
 
     // Raw input ghost trace, behind everything (subtle grey).
-    g.setColour (juce::Colour (0x409a9aa6));
+    g.setColour (juce::Colour (pal.muted).withAlpha (0.25f));
     g.strokePath (ghostLinePath, juce::PathStrokeType (1.0f));
 
-    g.setColour (juce::Colour (0x33e8a33d));
+    g.setColour (juce::Colour (pal.accent).withAlpha (0.20f));
     g.fillPath (spectrumFillPath);
-    g.setColour (juce::Colour (0x66e8a33d));
+    g.setColour (juce::Colour (pal.accent).withAlpha (0.40f));
     g.strokePath (spectrumLinePath, juce::PathStrokeType (1.0f));
 
     for (int role = 0; role < tr::kMaxNotes; ++role)
@@ -634,7 +642,7 @@ void SpectrumView::paint (juce::Graphics& g)
         g.fillRect (nodeX[role] - 0.5f, plotRect.getY(), 1.0f, 14.0f);
     }
 
-    g.setColour (juce::Colour (trgui::accent));
+    g.setColour (juce::Colour (pal.accent));
     g.strokePath (totalCurvePath, juce::PathStrokeType (2.0f));
 
     // Hover note nodes (Chord target only): ghost circles on the slot

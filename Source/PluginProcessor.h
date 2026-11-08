@@ -49,6 +49,7 @@ public:
     tr::LevelMeterSource&  getMeterSource()        { return meterSource; }
     tr::SquashMeters&      getSquashMeters()       { return squashMeters; }
     tr::FollowInfo&        getFollowInfo()         { return followInfo; }
+    tr::CrushScopePublisher& getCrushScope()       { return crushScope; }
     tr::PresetManager&     getPresetManager()      { return presetManager; }
 
 private:
@@ -120,7 +121,10 @@ private:
     static constexpr int kHeldCapacity = 16;
     int heldNotes[kHeldCapacity] = {};       // LIFO stack, top = most recent note
     int heldCount = 0;
-    int lastFollowIdx = 0;                   // audio-thread edge tracker (mode switches)
+    bool lastPitchRun = false;               // detector was fed last block (false->true edge resets it)
+    int  lastSquashPc = -1;                  // last pitch class seen by the Note-mode retrig (-1 = none)
+    int  pitchRetrigCooldown = 0;            // samples left before the next pitch retrig is allowed
+    int  pitchRetrigInterval = 3840;         // min retrig spacing, 80 ms at 48 kHz (set in prepareToPlay)
     double lastMidiMs = 0.0;                 // informational only (once per block)
 
     tr::PresetManager presetManager;
@@ -130,6 +134,8 @@ private:
     tr::SpectrumFifo inputFifo;              // raw input mono downmix (pre crush/filter)
     tr::SquashMeters squashMeters;
     tr::FollowInfo followInfo;
+    tr::CrushScopePublisher crushScope;      // input/crushed mini-scope for the GUI
+    tr::CrushScopeFrame crushFrame;          // rolling 160-sample windows, assembled per block
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (TonalResonatorAudioProcessor)
 };

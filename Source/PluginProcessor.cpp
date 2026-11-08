@@ -8,6 +8,44 @@
  #endif
 #endif
 
+namespace
+{
+// Must match the CrushScopeFrame array length (Parameters.h)
+constexpr int kCrushScopeLen = 160;
+
+// Push the last kCrushScopeLen samples of the mono-downmixed main bus into a
+// rolling scope window. Blocks >= 160 overwrite it with their tail; shorter
+// blocks shift + append, so the window always holds the most recent samples.
+// Allocation-free (stack scratch + memmove), audio-thread safe.
+void pushScopeTap (float* dst, const juce::AudioBuffer<float>& src,
+                   int numChannels, int numSamples) noexcept
+{
+    const int n = juce::jmin (numSamples, kCrushScopeLen);
+    float tmp[kCrushScopeLen];
+    const float* c0 = src.getReadPointer (0) + (numSamples - n);
+    if (numChannels > 1)
+    {
+        const float* c1 = src.getReadPointer (1) + (numSamples - n);
+        for (int i = 0; i < n; ++i)
+            tmp[i] = 0.5f * (c0[i] + c1[i]);
+    }
+    else
+    {
+        std::copy_n (c0, n, tmp);
+    }
+
+    if (n >= kCrushScopeLen)
+    {
+        std::copy_n (tmp, kCrushScopeLen, dst);
+    }
+    else
+    {
+        std::memmove (dst, dst + n, (size_t) (kCrushScopeLen - n) * sizeof (float));
+        std::copy_n (tmp, n, dst + kCrushScopeLen - n);
+    }
+}
+}
+
 //==============================================================================
 TonalResonatorAudioProcessor::TonalResonatorAudioProcessor()
     // v0.8: optional sidechain input bus (disabled by default). When the host
@@ -94,7 +132,11 @@ void TonalResonatorAudioProcessor::prepareToPlay (double sampleRate, int samples
 
     meterSource.push (0.0f, 0.0f, 0.0f, 0.0f);
     heldCount = 0;
-    lastFollowIdx = 0;
+    lastPitchRun = false;
+    lastSquashPc = -1;
+    pitchRetrigCooldown = 0;
+    pitchRetrigInterval = juce::jmax (1, (int) (0.080 * sampleRate + 0.5));
+    crushFrame = {};
     lastMidiMs = 0.0;
 }
 
@@ -142,6 +184,16 @@ void TonalResonatorAudioProcessor::processBlock (juce::AudioBuffer<float>& buffe
     // audio); also the raw-input tap for the GUI input fifo, written below
     for (int ch = 0; ch < numChannels; ++ch)
         dryBuffer.copyFrom (ch, 0, buffer, ch, 0, numSamples);
+
+    // --- v0.10 crush scope: the input tap is the raw input (dryBuffer copy).
+    // When the crush stage is off, crushed == input (honest "does nothing");
+    // otherwise the crushed tap is captured after the stage below (pre or post
+    // position as configured). Published once per block, see the post section.
+    const bool crushOn  = crushOnParam->load() >= 0.5f;
+    const int  crushPos = juce::jlimit (0, 1, juce::roundToInt (crushPosParam->load()));
+    pushScopeTap (crushFrame.input, dryBuffer, numChannels, numSamples);
+    if (! crushOn)
+        std::copy_n (crushFrame.input, kCrushScopeLen, crushFrame.crushed);
 
     // --- MIDI: LIFO stack of held notes for Follow mode + note-on flag for Squash ---
     bool noteOnHit = false;
@@ -194,20 +246,29 @@ void TonalResonatorAudioProcessor::processBlock (juce::AudioBuffer<float>& buffe
     // v0.8 Target: 0 = Chord (4 note slots), 1 = Scale (all degrees), 2 = Chromatic (12)
     const int targetIdx = juce::jlimit (0, 2, juce::roundToInt (targetParam->load()));
 
-    // --- audio follow: feed the pitch detector with a raw mono downmix (before
-    // crushPre/filter, the same tap the dry mix is taken from). v0.8: when the
-    // host feeds the optional sidechain bus, the sidechain IS the tap - that
+    // --- audio follow / Note-sync pitch tracking: feed the pitch detector with
+    // a raw mono downmix (before crushPre/filter, the same tap the dry mix is
+    // taken from). It runs when Follow = Audio (harmonisation source) and since
+    // v0.10 ALSO when Squash Sync = Note: legato note changes carry no
+    // amplitude attack, so the Note-mode envelope needs a pitch-class change
+    // trigger alongside the transient fallback. v0.8: when the host feeds the
+    // optional sidechain bus and Follow = Audio, the sidechain IS the tap - it
     // lets the follower track e.g. a dedicated vocal send instead of the main
-    // input; without sidechain the main-input downmix is used as before. ---
-    if (followIdx == 2)
+    // input. reset() fires only on the false->true edge of the run flag
+    // (switching INTO a detector-fed state) or in prepareToPlay, never per
+    // block, so a running lock survives unrelated mode switches. ---
+    bool pitchChanged = false;
+    const int syncIdx = juce::jlimit (0, 2, juce::roundToInt (syncParam->load()));
+    const bool pitchRun = followIdx == 2 || syncIdx == 2;
+    if (pitchRun)
     {
-        if (lastFollowIdx != 2)              // (re-)entered Audio mode: drop any
+        if (! lastPitchRun)                  // (re-)entered a detector-fed mode: drop any
             pitchFollow.reset();             // stale lock from a previous pass
 
         const auto sidechain = getBusBuffer (buffer, true, 1);
         const float* tap[2] = { nullptr, nullptr };
         int tapChannels = 0;
-        if (sidechain.getNumChannels() > 0)
+        if (followIdx == 2 && sidechain.getNumChannels() > 0)
         {
             tapChannels = juce::jmin (2, sidechain.getNumChannels());
             tap[0] = sidechain.getReadPointer (0);
@@ -232,8 +293,24 @@ void TonalResonatorAudioProcessor::processBlock (juce::AudioBuffer<float>& buffe
             mono[i] = s * invCh;
         }
         pitchFollow.process (mono, numSamples);
+
+        // v0.10: a confident pitch-class change retrigs the Note-mode envelope
+        // (the detector publishes a pc only after its own 3-measurement
+        // confirmation + 300 ms pin; the cooldown below is an extra guard so a
+        // flapping reading cannot machine-gun the envelope). Uncertain input
+        // (no pc) changes nothing - only the transient fallback remains.
+        const int sqPc = pitchFollow.getPitchClass();
+        if (sqPc >= 0 && sqPc != lastSquashPc && pitchRetrigCooldown <= 0)
+        {
+            if (syncIdx == 2)
+                pitchChanged = true;
+            lastSquashPc = sqPc;
+            pitchRetrigCooldown = pitchRetrigInterval;
+        }
     }
-    lastFollowIdx = followIdx;
+    lastPitchRun = pitchRun;
+    if (pitchRetrigCooldown > 0)
+        pitchRetrigCooldown -= numSamples;
 
     tr::ControlSnapshot cs;
     const float noteGainsDb[tr::kMaxNotes] = { gainRootParam->load(), gainThirdParam->load(),
@@ -350,26 +427,27 @@ void TonalResonatorAudioProcessor::processBlock (juce::AudioBuffer<float>& buffe
     engine.setMode (globalAllOct, perNoteAllOct);
 
     // crushOn bypasses the whole stage: it has no latency, so skipping is safe
-    const bool crushOn = crushOnParam->load() >= 0.5f;
     if (crushOn)
         bitcrush.setParams (crushBitsParam->load(), crushRateParam->load(), crushMixParam->load() / 100.0f);
     toneFilter.setParams (juce::jlimit (0, 3, juce::roundToInt (filterTypeParam->load())),
                           filterFreqParam->load(), filterQParam->load());
 
-    const int crushPos = juce::jlimit (0, 1, juce::roundToInt (crushPosParam->load()));
     if (crushOn && crushPos == 0)
+    {
         bitcrush.process (buffer);
+        pushScopeTap (crushFrame.crushed, buffer, numChannels, numSamples);   // scope: after crushPre
+    }
     toneFilter.process (buffer);
 
     engine.process (buffer, cs, snapshotPub);
 
     squash.setParams (driveParam->load(), squashParam->load(), shapeParam->load(), biasParam->load(),
                       makeupParam->load(),
-                      juce::jlimit (0, 2, juce::roundToInt (syncParam->load())),
+                      syncIdx,
                       juce::jlimit (0, 16, juce::roundToInt (rateParam->load())),
                       attackParam->load(), releaseParam->load(),
                       squashOnParam->load() >= 0.5f);
-    squash.process (buffer, noteOnHit, bpm, ppq, playheadValid);
+    squash.process (buffer, noteOnHit, pitchChanged, bpm, ppq, playheadValid);
     squashMeters.grDb.store      (squash.grDb.load (std::memory_order_relaxed), std::memory_order_relaxed);
     squashMeters.env.store       (squash.env.load (std::memory_order_relaxed), std::memory_order_relaxed);
     squashMeters.t.store         (squash.t.load (std::memory_order_relaxed), std::memory_order_relaxed);
@@ -377,7 +455,11 @@ void TonalResonatorAudioProcessor::processBlock (juce::AudioBuffer<float>& buffe
     squashMeters.driveGain.store (squash.driveGain.load (std::memory_order_relaxed), std::memory_order_relaxed);
 
     if (crushOn && crushPos == 1)
+    {
         bitcrush.process (buffer);
+        pushScopeTap (crushFrame.crushed, buffer, numChannels, numSamples);   // scope: after crushPost
+    }
+    crushScope.publish (crushFrame);         // once per block, lock-free triple buffer
 
     // --- wet/dry mix + output gain ---
     mixGain.setTargetValue (juce::jlimit (0.0f, 100.0f, mixParam->load()) / 100.0f);

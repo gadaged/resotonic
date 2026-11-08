@@ -43,6 +43,10 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
 
+    // Theme/accent switch (editor calls it): the baked grid image caches
+    // palette colours, so it must be rebuilt before the next paint.
+    void themeChanged();
+
     void mouseEnter (const juce::MouseEvent&) override;
     void mouseMove (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override;

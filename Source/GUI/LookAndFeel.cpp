@@ -104,8 +104,9 @@ namespace
     // Compact LED capsule (~34x14) with an animated round runner. `t` is the
     // animated position, 0 = off (runner left, greys) to 1 = on (runner right,
     // accent border + glow + accent runner); in between the colours lerp.
-    // No allocations.
-    void drawLedPill (juce::Graphics& g, juce::Rectangle<float> pill, float t, float dim)
+    // All greys come from the palette so both themes read. No allocations.
+    void drawLedPill (juce::Graphics& g, const trgui::Palette& pal,
+                      juce::Rectangle<float> pill, float t, float dim)
     {
         const float corner  = pill.getHeight() * 0.5f;
         const float runSize = pill.getHeight() - 6.0f;
@@ -114,20 +115,21 @@ namespace
 
         if (t > 0.01f)
         {
-            g.setColour (juce::Colour (trgui::accent).withAlpha (0.30f * t * dim));   // glow
+            g.setColour (juce::Colour (pal.accent).withAlpha (0.30f * t * dim));   // glow
             g.drawRoundedRectangle (pill.expanded (1.5f), corner + 1.5f, 1.5f);
         }
 
-        g.setColour (juce::Colour (0xff2a2a33).interpolatedWith (juce::Colour (trgui::accent),
-                                                                 0.25f * t).withMultipliedAlpha (dim));
+        g.setColour (juce::Colour (pal.frame).withMultipliedAlpha (dim));
         g.fillRoundedRectangle (pill, corner);
 
-        g.setColour (juce::Colour (0xff3a3a44).interpolatedWith (juce::Colour (trgui::accent),
-                                                                 t).withMultipliedAlpha (dim));
+        // Border derived toward the text colour: darkens on the light theme,
+        // brightens on the dark one, and flips to the accent while lit.
+        const auto border = juce::Colour (pal.frame).interpolatedWith (juce::Colour (pal.text), 0.15f);
+        g.setColour (border.interpolatedWith (juce::Colour (pal.accent), t).withMultipliedAlpha (dim));
         g.drawRoundedRectangle (pill.reduced (0.5f), corner, 1.0f);
 
-        g.setColour (juce::Colour (0xff595966).interpolatedWith (juce::Colour (trgui::accent),
-                                                                 t).withMultipliedAlpha (dim));
+        g.setColour (juce::Colour (pal.faint).interpolatedWith (juce::Colour (pal.accent),
+                                                                t).withMultipliedAlpha (dim));
         g.fillEllipse (runX, pill.getY() + 3.0f, runSize, runSize);
     }
 }
@@ -135,35 +137,50 @@ namespace
 //==============================================================================
 TonalLookAndFeel::TonalLookAndFeel()
 {
-    setColour (juce::Slider::backgroundColourId,            juce::Colour (trgui::inset));
-    setColour (juce::Slider::thumbColourId,                 juce::Colour (trgui::accent));
-    setColour (juce::Slider::trackColourId,                 juce::Colour (0xff595966));
-    setColour (juce::Slider::rotarySliderFillColourId,      juce::Colour (trgui::accent));
-    setColour (juce::Slider::rotarySliderOutlineColourId,   juce::Colour (trgui::inset));
-    setColour (juce::Slider::textBoxTextColourId,           juce::Colour (trgui::value));
-    setColour (juce::Slider::textBoxBackgroundColourId, juce::Colour (trgui::panel));
-    setColour (juce::Slider::textBoxOutlineColourId,    juce::Colour (0x00000000));
-    setColour (juce::Slider::textBoxHighlightColourId,  juce::Colour (trgui::accent).withAlpha (0.35f));
+    applyUiTheme (false, 0);
+}
 
-    setColour (juce::Label::textColourId,       juce::Colour (trgui::muted));
+void TonalLookAndFeel::applyUiTheme (bool lightTheme, int newAccentIndex)
+{
+    isLight = lightTheme;
+    accentIndex = juce::jlimit (0, trgui::kNumAccents - 1, newAccentIndex);
+    pal = isLight ? trgui::kLightPalette : trgui::kDarkPalette;
+    pal.accent = isLight ? trgui::kAccents[accentIndex].onLight
+                         : trgui::kAccents[accentIndex].onDark;
+    applyColours();
+}
+
+void TonalLookAndFeel::applyColours()
+{
+    setColour (juce::Slider::backgroundColourId,            juce::Colour (pal.inset));
+    setColour (juce::Slider::thumbColourId,                 juce::Colour (pal.accent));
+    setColour (juce::Slider::trackColourId,                 juce::Colour (pal.faint).withAlpha (0.55f));
+    setColour (juce::Slider::rotarySliderFillColourId,      juce::Colour (pal.accent));
+    setColour (juce::Slider::rotarySliderOutlineColourId,   juce::Colour (pal.inset));
+    setColour (juce::Slider::textBoxTextColourId,           juce::Colour (pal.value));
+    setColour (juce::Slider::textBoxBackgroundColourId, juce::Colour (pal.panel));
+    setColour (juce::Slider::textBoxOutlineColourId,    juce::Colour (0x00000000));
+    setColour (juce::Slider::textBoxHighlightColourId,  juce::Colour (pal.accent).withAlpha (0.35f));
+
+    setColour (juce::Label::textColourId,       juce::Colour (pal.muted));
     setColour (juce::Label::outlineColourId,    juce::Colour (0x00000000));
     setColour (juce::Label::backgroundColourId, juce::Colour (0x00000000));
 
-    setColour (juce::ComboBox::backgroundColourId, juce::Colour (trgui::inset));
-    setColour (juce::ComboBox::textColourId,       juce::Colour (trgui::text));
-    setColour (juce::ComboBox::arrowColourId,      juce::Colour (trgui::accent));
-    setColour (juce::ComboBox::buttonColourId,     juce::Colour (trgui::inset));
-    setColour (juce::ComboBox::outlineColourId,    juce::Colour (trgui::frame));
+    setColour (juce::ComboBox::backgroundColourId, juce::Colour (pal.inset));
+    setColour (juce::ComboBox::textColourId,       juce::Colour (pal.text));
+    setColour (juce::ComboBox::arrowColourId,      juce::Colour (pal.accent));
+    setColour (juce::ComboBox::buttonColourId,     juce::Colour (pal.inset));
+    setColour (juce::ComboBox::outlineColourId,    juce::Colour (pal.frame));
 
-    setColour (juce::PopupMenu::backgroundColourId,            juce::Colour (trgui::inset));
-    setColour (juce::PopupMenu::textColourId,                  juce::Colour (trgui::text));
-    setColour (juce::PopupMenu::highlightedBackgroundColourId, juce::Colour (0xff3a3a46));
-    setColour (juce::PopupMenu::highlightedTextColourId,       juce::Colour (trgui::accent));
-    setColour (juce::PopupMenu::headerTextColourId,            juce::Colour (trgui::muted));
+    setColour (juce::PopupMenu::backgroundColourId,            juce::Colour (pal.inset));
+    setColour (juce::PopupMenu::textColourId,                  juce::Colour (pal.text));
+    setColour (juce::PopupMenu::highlightedBackgroundColourId, juce::Colour (pal.frame).brighter (0.15f));
+    setColour (juce::PopupMenu::highlightedTextColourId,       juce::Colour (pal.accent));
+    setColour (juce::PopupMenu::headerTextColourId,            juce::Colour (pal.muted));
 
-    setColour (juce::ToggleButton::textColourId,        juce::Colour (trgui::muted));
-    setColour (juce::ToggleButton::tickColourId,        juce::Colour (trgui::accent));
-    setColour (juce::ToggleButton::tickDisabledColourId, juce::Colour (0xff595966));
+    setColour (juce::ToggleButton::textColourId,        juce::Colour (pal.muted));
+    setColour (juce::ToggleButton::tickColourId,        juce::Colour (pal.accent));
+    setColour (juce::ToggleButton::tickDisabledColourId, juce::Colour (pal.faint));
 }
 
 //==============================================================================
@@ -193,8 +210,8 @@ void TonalLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int wi
             juce::Path segment;
             segment.addCentredArc (centre.x, centre.y, radius, radius, 0.0f,
                                    a0 + 0.02f, a0 + stepAngle - 0.02f, true);
-            g.setColour ((i < litSteps ? juce::Colour (trgui::accent)
-                                       : juce::Colour (trgui::inset)).withMultipliedAlpha (dim));
+            g.setColour ((i < litSteps ? juce::Colour (pal.accent)
+                                       : juce::Colour (pal.inset)).withMultipliedAlpha (dim));
             g.strokePath (segment, juce::PathStrokeType (3.0f));
         }
 
@@ -205,7 +222,7 @@ void TonalLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int wi
         juce::Path pointer;
         pointer.startNewSubPath (centre.x + dirX * (radius * 0.55f), centre.y + dirY * (radius * 0.55f));
         pointer.lineTo (centre.x + dirX * (radius - 2.0f), centre.y + dirY * (radius - 2.0f));
-        g.setColour (juce::Colour (trgui::text).withMultipliedAlpha (dim));
+        g.setColour (juce::Colour (pal.text).withMultipliedAlpha (dim));
         g.strokePath (pointer, juce::PathStrokeType (4.0f, juce::PathStrokeType::curved,
                                                      juce::PathStrokeType::butt));
         return;
@@ -213,14 +230,14 @@ void TonalLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int wi
 
     juce::Path track;
     track.addCentredArc (centre.x, centre.y, radius, radius, 0.0f, trgui::kKnobStart, trgui::kKnobEnd, true);
-    g.setColour (juce::Colour (trgui::inset).withMultipliedAlpha (dim));
+    g.setColour (juce::Colour (pal.inset).withMultipliedAlpha (dim));
     g.strokePath (track, juce::PathStrokeType (3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
     if (sliderPos > 0.0001f)
     {
         juce::Path value;
         value.addCentredArc (centre.x, centre.y, radius, radius, 0.0f, trgui::kKnobStart, angle, true);
-        g.setColour (juce::Colour (trgui::accent).withMultipliedAlpha (dim));
+        g.setColour (juce::Colour (pal.accent).withMultipliedAlpha (dim));
         g.strokePath (value, juce::PathStrokeType (3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
 
@@ -231,7 +248,7 @@ void TonalLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int wi
     juce::Path pointer;
     pointer.startNewSubPath (centre.x + dirX * (radius * 0.35f), centre.y + dirY * (radius * 0.35f));
     pointer.lineTo (centre.x + dirX * (radius - 2.0f), centre.y + dirY * (radius - 2.0f));
-    g.setColour (juce::Colour (trgui::text).withMultipliedAlpha (dim));
+    g.setColour (juce::Colour (pal.text).withMultipliedAlpha (dim));
     g.strokePath (pointer, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 }
 
@@ -300,7 +317,7 @@ void TonalLookAndFeel::drawComboBox (juce::Graphics& g, int width, int height, b
 
     g.setColour (box.findColour (juce::ComboBox::backgroundColourId).withMultipliedAlpha (dim));
     g.fillRoundedRectangle (bounds, 4.0f);
-    g.setColour (juce::Colour (trgui::frame).withMultipliedAlpha (dim));
+    g.setColour (juce::Colour (pal.frame).withMultipliedAlpha (dim));
     g.drawRoundedRectangle (bounds.reduced (0.5f), 4.0f, 1.0f);
 
     const auto arrowZone = bounds.removeFromRight (18.0f).withSizeKeepingCentre (10.0f, 5.0f);
@@ -308,7 +325,7 @@ void TonalLookAndFeel::drawComboBox (juce::Graphics& g, int width, int height, b
     arrow.addTriangle (arrowZone.getX(), arrowZone.getY(),
                        arrowZone.getRight(), arrowZone.getY(),
                        arrowZone.getCentreX(), arrowZone.getBottom());
-    g.setColour (juce::Colour (trgui::accent).withMultipliedAlpha (dim));
+    g.setColour (juce::Colour (pal.accent).withMultipliedAlpha (dim));
     g.fillPath (arrow);
 }
 
@@ -316,9 +333,9 @@ void TonalLookAndFeel::drawPopupMenuBackgroundWithOptions (juce::Graphics& g, in
                                                            const juce::PopupMenu::Options&)
 {
     const auto bounds = juce::Rectangle<float> (0.0f, 0.0f, (float) width, (float) height);
-    g.setColour (juce::Colour (trgui::inset));
+    g.setColour (juce::Colour (pal.inset));
     g.fillRect (bounds);
-    g.setColour (juce::Colour (trgui::frame));
+    g.setColour (juce::Colour (pal.frame));
     g.drawRect (bounds, 1);
 }
 
@@ -326,11 +343,20 @@ void TonalLookAndFeel::drawLabel (juce::Graphics& g, juce::Label& label)
 {
     const auto font = label.getFont();
     const float dim = label.isEnabled() ? 1.0f : 0.4f;
-    const auto colour = label.findColour (juce::Label::textColourId).withMultipliedAlpha (dim);
+
+    // Labels marked with a property resolve their colour from the live palette
+    // (knob value readouts / faint hints), so a theme switch needs no per-label
+    // bookkeeping; everything else uses the (theme-applied) Label colour.
+    auto colour = label.findColour (juce::Label::textColourId);
+    if (static_cast<int> (label.getProperties().getWithDefault ("trValueText", 0)) != 0)
+        colour = juce::Colour (pal.value);
+    else if (static_cast<int> (label.getProperties().getWithDefault ("trFaintText", 0)) != 0)
+        colour = juce::Colour (pal.faint);
+    colour = colour.withMultipliedAlpha (dim);
 
     if (static_cast<int> (label.getProperties().getWithDefault ("trPixelCaption", 0)) != 0)
     {
-        // Bitmap-font label (role headers ROOT/3RD/5TH/7TH).
+        // Bitmap-font label (role headers, PRE-RES caption).
         const auto& text = label.getText();
         const auto r = label.getLocalBounds().toFloat();
         const auto just = label.getJustificationType();
@@ -368,17 +394,17 @@ void TonalLookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleButton& 
         // caption. Role colour comes in via the "trRoleColour" property.
         const auto rr = r.reduced (2.0f);
         const auto roleCol = juce::Colour (
-            (juce::uint32) (int) props.getWithDefault ("trRoleColour", (int) trgui::muted));
+            (juce::uint32) (int) props.getWithDefault ("trRoleColour", (int) pal.muted));
         if (on)
         {
             g.setColour (roleCol.withMultipliedAlpha (dim));
             g.fillRoundedRectangle (rr, 3.0f);
             drawPixelTextCentred (g, rr, button.getButtonText(), 1.0f,
-                                  juce::Colour (trgui::background).withMultipliedAlpha (dim));
+                                  juce::Colour (pal.background).withMultipliedAlpha (dim));
         }
         else
         {
-            g.setColour (juce::Colour (trgui::inset).withMultipliedAlpha (dim));
+            g.setColour (juce::Colour (pal.inset).withMultipliedAlpha (dim));
             g.fillRoundedRectangle (rr, 3.0f);
             g.setColour (roleCol.withAlpha (0.55f).withMultipliedAlpha (dim));
             g.drawRoundedRectangle (rr.reduced (0.5f), 3.0f, 1.0f);
@@ -393,10 +419,10 @@ void TonalLookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleButton& 
         // Two-position LED switch: a pill with a runner plus pixel captions on
         // both sides, cross-faded between the inactive and lit colours.
         const auto pill = juce::Rectangle<float> (34.0f, 14.0f).withCentre (r.getCentre());
-        drawLedPill (g, pill, t, dim);
+        drawLedPill (g, pal, pill, t, dim);
 
-        const auto litColour = juce::Colour (trgui::accent).withMultipliedAlpha (dim);
-        const auto offColour = juce::Colour (trgui::muted).withMultipliedAlpha (dim);
+        const auto litColour = juce::Colour (pal.accent).withMultipliedAlpha (dim);
+        const auto offColour = juce::Colour (pal.muted).withMultipliedAlpha (dim);
         const auto preRect   = pill.withWidth (17.0f).translated (-21.0f, 0.0f);
         const auto postRect  = pill.withLeft (pill.getRight() + 4.0f).withWidth (23.0f);
         drawPixelTextCentred (g, preRect,  "PRE",  1.0f, offColour.interpolatedWith (litColour, t));
@@ -413,15 +439,15 @@ void TonalLookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleButton& 
         const auto& caption = button.getButtonText();
         if (caption.isEmpty())
         {
-            drawLedPill (g, bounds, t, dim);
+            drawLedPill (g, pal, bounds, t, dim);
         }
         else
         {
             const auto pill = bounds.removeFromRight (34.0f);
-            drawLedPill (g, pill, t, dim);
+            drawLedPill (g, pal, pill, t, dim);
             drawPixelTextCentred (g, bounds, caption, 1.0f,
-                                  juce::Colour (trgui::muted)
-                                      .interpolatedWith (juce::Colour (trgui::accent), t)
+                                  juce::Colour (pal.muted)
+                                      .interpolatedWith (juce::Colour (pal.accent), t)
                                       .withMultipliedAlpha (dim));
         }
         return;
@@ -429,24 +455,25 @@ void TonalLookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleButton& 
 
     const float corner = juce::jmin (r.getWidth(), r.getHeight()) * 0.5f;
 
-    g.setColour ((on ? juce::Colour (0x40e8a33d) : juce::Colour (trgui::inset)).withMultipliedAlpha (dim));
+    g.setColour ((on ? juce::Colour (pal.accent).withAlpha (0.25f)
+                     : juce::Colour (pal.inset)).withMultipliedAlpha (dim));
     g.fillRoundedRectangle (r, corner);
-    g.setColour ((on ? juce::Colour (trgui::accent) : juce::Colour (trgui::frame)).withMultipliedAlpha (dim));
+    g.setColour ((on ? juce::Colour (pal.accent) : juce::Colour (pal.frame)).withMultipliedAlpha (dim));
     g.drawRoundedRectangle (r.reduced (0.5f), corner, 1.0f);
 
     g.setFont (juce::Font (juce::FontOptions (11.0f).withStyle ("Bold")));
-    g.setColour ((on ? juce::Colour (trgui::accent) : juce::Colour (trgui::muted)).withMultipliedAlpha (dim));
+    g.setColour ((on ? juce::Colour (pal.accent) : juce::Colour (pal.muted)).withMultipliedAlpha (dim));
     g.drawFittedText (button.getButtonText(), r.toNearestInt(), juce::Justification::centred, 1);
 }
 
 void TonalLookAndFeel::drawSectionPanel (juce::Graphics& g, juce::Rectangle<float> bounds,
                                          const char* title) const
 {
-    g.setColour (juce::Colour (trgui::panel));
+    g.setColour (juce::Colour (pal.panel));
     g.fillRoundedRectangle (bounds, 6.0f);
-    g.setColour (juce::Colour (trgui::frame));
+    g.setColour (juce::Colour (pal.frame));
     g.drawRoundedRectangle (bounds.reduced (0.5f), 6.0f, 1.0f);
 
     const auto titleRect = bounds.removeFromTop ((float) sectionTitleHeight);
-    drawPixelTextCentred (g, titleRect, title, 2.0f, juce::Colour (trgui::muted));
+    drawPixelTextCentred (g, titleRect, title, 2.0f, juce::Colour (pal.muted));
 }

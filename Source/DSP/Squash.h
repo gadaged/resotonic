@@ -11,11 +11,12 @@ namespace tr
 {
 
 //==============================================================================
-// Tape-style squash: an AR envelope (Free / BPM-synced / Note-triggered, with a
-// transient-detector fallback when no MIDI arrives) drives a soft-clipper depth.
-// The clipper stage runs 2x oversampled; crossfade, DC blocker and makeup are
-// applied at the base rate. Dry path is delayed by the oversampler latency so
-// the reported latency covers both paths.
+// Tape-style squash: an AR envelope (Free / BPM-synced / Note-triggered, with
+// MIDI note-ons, pitch-class changes and a transient-detector fallback as
+// triggers) drives a soft-clipper depth. The clipper stage runs 2x
+// oversampled; crossfade, DC blocker and makeup are applied at the base rate.
+// Dry path is delayed by the oversampler latency so the reported latency
+// covers both paths.
 class SquashEngine
 {
 public:
@@ -31,7 +32,11 @@ public:
                     float makeupDb, int syncIdx, int rateIdx,
                     float attackMs, float releaseMs, bool on);
 
-    void process (juce::AudioBuffer<float>& buffer, bool noteOnHit,
+    // pitchChanged (v0.10): a confirmed input pitch-class change (processor-side
+    // detector, Note sync only) - legato note changes carry no amplitude attack,
+    // so the transient fallback cannot see them. Merged with noteOnHit into at
+    // most one retrig per block.
+    void process (juce::AudioBuffer<float>& buffer, bool noteOnHit, bool pitchChanged,
                   double bpm, double ppqPosition, bool playheadValid);
 
     int getLatencySamples() const noexcept { return reportedLatency; }

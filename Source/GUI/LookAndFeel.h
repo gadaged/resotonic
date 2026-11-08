@@ -2,20 +2,61 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
-// Shared dark palette for the Resotonic GUI.
+// Shared palette for the Resotonic GUI. Runtime-swappable (dark / light theme
+// plus a user-selectable accent colour): the palette lives in the
+// TonalLookAndFeel instance; components that paint their own chrome read it
+// via trgui::pal(). The old compile-time constants are gone - never cache a
+// palette colour across a theme switch (SpectrumView re-bakes its grid image
+// via themeChanged()).
 namespace trgui
 {
-    inline constexpr juce::uint32 background = 0xff16161a;
-    inline constexpr juce::uint32 panel      = 0xff1e1e24;
-    inline constexpr juce::uint32 inset      = 0xff23232b;
-    inline constexpr juce::uint32 frame      = 0xff2a2a33;
-    inline constexpr juce::uint32 plotBg     = 0xff121216;
-    inline constexpr juce::uint32 text       = 0xffe6e6ee;
-    inline constexpr juce::uint32 value      = 0xffd8d8e0;
-    inline constexpr juce::uint32 muted      = 0xff9a9aa6;
-    inline constexpr juce::uint32 faint      = 0xff6a6a76;
-    inline constexpr juce::uint32 accent     = 0xffe8a33d;
-    inline constexpr juce::uint32 red        = 0xffe05656;
+    struct Palette
+    {
+        juce::uint32 background;   // editor background
+        juce::uint32 panel;        // section panels
+        juce::uint32 inset;        // wells: combos, unlit arcs, meter columns
+        juce::uint32 frame;        // borders
+        juce::uint32 plotBg;       // spectrum / scope / meter backgrounds
+        juce::uint32 text;         // primary text
+        juce::uint32 value;        // knob value readouts
+        juce::uint32 muted;        // captions, section titles
+        juce::uint32 faint;        // dimmed / disabled hints
+        juce::uint32 accent;       // user accent (written by TonalLookAndFeel)
+        juce::uint32 red;          // functional warning colour (kept per theme)
+    };
+
+    inline constexpr Palette kDarkPalette
+    {
+        0xff16161a, 0xff1e1e24, 0xff23232b, 0xff2a2a33, 0xff121216,
+        0xffe6e6ee, 0xffd8d8e0, 0xff9a9aa6, 0xff6a6a76,
+        0xffe8a33d, 0xffe05656
+    };
+
+    inline constexpr Palette kLightPalette
+    {
+        0xffe9e9ef, 0xfff2f2f6, 0xffe0e0e8, 0xffc9c9d3, 0xffdfe0e6,
+        0xff22222a, 0xff2a2a33, 0xff5a5a66, 0xff8a8a94,
+        0xffe8a33d, 0xffc04040
+    };
+
+    // Accent choices (the editor persists the selected index). onLight is the
+    // same hue darkened so it keeps contrast on the light theme - White lands
+    // on a dark grey there for the same reason.
+    struct AccentDef { const char* name; juce::uint32 onDark; juce::uint32 onLight; };
+
+    inline constexpr int kNumAccents = 9;
+    inline constexpr AccentDef kAccents[kNumAccents] =
+    {
+        { "Orange", 0xffe8a33d, 0xffb06e14 },
+        { "Red",    0xffe05656, 0xffc04040 },
+        { "Yellow", 0xfff0d060, 0xff9a7d10 },
+        { "Green",  0xff7bc47f, 0xff3e9245 },
+        { "Cyan",   0xff5ac8d8, 0xff1e8fa3 },
+        { "Blue",   0xff5a9ee6, 0xff2e6fc0 },
+        { "Violet", 0xffb678e0, 0xff8a48c2 },
+        { "Pink",   0xfff08ac0, 0xffc24e8c },
+        { "White",  0xffe6e6ee, 0xff4a4a56 },
+    };
 
     // Fixed rotary geometry, shared by Knob::setRotaryParameters and
     // drawRotarySlider so the value arc and the pointer always use the same
@@ -32,6 +73,17 @@ class TonalLookAndFeel : public juce::LookAndFeel_V4
 {
 public:
     TonalLookAndFeel();
+
+    // Theme / accent switching: rebuilds the palette (base colours from the
+    // theme, accent from trgui::kAccents for that theme) and re-applies every
+    // LookAndFeel colour. The editor persists (light, index) as APVTS state
+    // properties and calls this on editor open and on user changes.
+    void applyUiTheme (bool lightTheme, int accentIndex);
+    void setTheme (bool lightTheme)      { applyUiTheme (lightTheme, accentIndex); }
+    void setAccent (int newAccentIndex)  { applyUiTheme (isLight, newAccentIndex); }
+    bool isLightTheme() const noexcept   { return isLight; }
+    int  getAccentIndex() const noexcept { return accentIndex; }
+    const trgui::Palette& palette() const noexcept { return pal; }
 
     void drawRotarySlider (juce::Graphics&, int x, int y, int width, int height,
                            float sliderPos, float rotaryStartAngle, float rotaryEndAngle,
@@ -64,4 +116,25 @@ public:
 
     // Vertical room reserved for the section title inside drawSectionPanel().
     static constexpr int sectionTitleHeight = 16;
+
+private:
+    void applyColours();
+
+    trgui::Palette pal = trgui::kDarkPalette;
+    bool isLight = false;
+    int accentIndex = 0;
 };
+
+namespace trgui
+{
+    // Palette of the editor's LookAndFeel, for components that paint their own
+    // chrome (spectrum, transfer/crush scopes, meter, knob captions). Falls
+    // back to the dark palette when no TonalLookAndFeel is installed, so a
+    // paint() can never run off a null LookAndFeel.
+    inline const Palette& pal (const juce::Component& c) noexcept
+    {
+        if (auto* l = dynamic_cast<const TonalLookAndFeel*> (&c.getLookAndFeel()))
+            return l->palette();
+        return kDarkPalette;
+    }
+}

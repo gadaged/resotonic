@@ -51,23 +51,24 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        g.fillAll (juce::Colour (trgui::plotBg));
+        const auto& pal = trgui::pal (*this);
+        g.fillAll (juce::Colour (pal.plotBg));
         if (plotRect.isEmpty())
             return;
 
         // centre axes
-        g.setColour (juce::Colour (trgui::frame));
+        g.setColour (juce::Colour (pal.frame));
         g.fillRect (plotRect.getCentreX() - 0.5f, plotRect.getY(), 1.0f, plotRect.getHeight());
         g.fillRect (plotRect.getX(), plotRect.getCentreY() - 0.5f, plotRect.getWidth(), 1.0f);
         g.drawRect (getLocalBounds(), 1);
 
-        g.setColour (juce::Colour (trgui::faint));      // unity diagonal (dashed)
+        g.setColour (juce::Colour (pal.faint));      // unity diagonal (dashed)
         g.strokePath (unityPath, juce::PathStrokeType (1.0f));
 
-        g.setColour (juce::Colour (trgui::red));        // ceiling +-t (dashed)
+        g.setColour (juce::Colour (pal.red));        // ceiling +-t (dashed)
         g.strokePath (ceilingPath, juce::PathStrokeType (1.0f));
 
-        g.setColour (juce::Colour (trgui::accent));     // transfer curve
+        g.setColour (juce::Colour (pal.accent));     // transfer curve
         g.strokePath (curvePath, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved,
                                                        juce::PathStrokeType::rounded));
     }
