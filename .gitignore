@@ -2,5 +2,6 @@ build/
 .vs/
 out/
 *.user
-tests/obj/
-tests/sine_test.exe
+tests/*.obj
+tests/*.exe
+tests/diag_out.txt
