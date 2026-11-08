@@ -12,6 +12,26 @@
 #include "GUI/TransferView.h"
 
 //==============================================================================
+// The whole UI content at the fixed 960x640 design size. The editor keeps this
+// child unclipped from window size changes by applying the scale transform
+// HERE, not on the editor: an AudioProcessorEditor must keep the host's own
+// transform (see AudioProcessorEditor::editorResized), and the peer compensates
+// any top-level scaling anyway. Paints background + section panels; all
+// controls live inside it at design coordinates.
+class EditorCanvas : public juce::Component
+{
+public:
+    explicit EditorCanvas (const TonalLookAndFeel& lnfRef) : lnfRef (lnfRef) {}
+
+    void paint (juce::Graphics&) override;   // PluginEditor.cpp (needs the section layout)
+
+private:
+    const TonalLookAndFeel& lnfRef;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (EditorCanvas)
+};
+
+//==============================================================================
 // Tiny filled bar visualising the squash envelope (0..1). update() (editor
 // timer) repaints only when the envelope value actually moved; paint() stays
 // stateless and reads the atomic directly.
@@ -52,10 +72,12 @@ private:
 };
 
 //==============================================================================
-// MIDI-follow indicator: pitch class of each resonator slot, coloured per role.
-// An unused slot (nothing followed yet, or the 7th of a triad) shows a dimmed
-// dash. update() copies the lock-free FollowInfo atomics on the editor timer;
-// paint() only reads the cached copies (no allocations).
+// MIDI-follow indicator: pitch class of each resonator slot, coloured per role,
+// laid out as a 2x2 grid (root / 3rd on top, 5th / 7th below). An unused slot
+// (nothing followed yet, or the 7th of a triad) shows a dimmed dash. update()
+// copies the lock-free FollowInfo atomics on the editor timer; paint() only
+// reads the cached copies (no allocations). Hidden entirely in non-Chord
+// targets by the editor.
 class FollowInfoView : public juce::Component
 {
 public:
@@ -83,11 +105,15 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        auto r = getLocalBounds().toFloat();
+        const auto r = getLocalBounds().toFloat();
         for (int i = 0; i < tr::kMaxNotes; ++i)
         {
             const bool active = pc[i] >= 0 && pc[i] < 12;
-            TonalLookAndFeel::drawPixelTextCentred (g, r.removeFromTop (9),
+            const auto cell = juce::Rectangle<float> (
+                r.getX() + (float) (i % 2) * (r.getWidth() * 0.5f),
+                r.getY() + (float) (i / 2) * 9.0f,
+                r.getWidth() * 0.5f, 9.0f);
+            TonalLookAndFeel::drawPixelTextCentred (g, cell,
                 active ? tr::kNoteNames[pc[i]] : "-", 1.0f,
                 juce::Colour (active ? tr::kRoleColours[i] : trgui::faint));
         }
@@ -101,6 +127,9 @@ private:
 };
 
 //==============================================================================
+// RESOTONIC editor. The whole content is laid out at a fixed 960x640 design
+// size and mapped to the actual window with a scale transform, so the window
+// can be resized freely (bottom-right corner grip) between 0.75x and 2.5x.
 class TonalResonatorAudioProcessorEditor : public juce::AudioProcessorEditor, private juce::Timer
 {
 public:
@@ -113,13 +142,19 @@ public:
 private:
     void timerCallback() override;
     void applySyncEnableState();
+    void applyTargetEnableState();
     void updateScaleEnableState();
-    void updateSeventhColumn();
+    void updateNotesEnableState();
+    void updateFollowHint();
+    void selectRole (int role);
+    void updateRolePanel();
     void syncPresetSelection();
     void fillComboFromParameter (juce::ComboBox& box, const char* paramID);
+    void setTooltips();
 
     TonalResonatorAudioProcessor& processorRef;
     TonalLookAndFeel lnf;
+    EditorCanvas canvas;   // all controls live in here (declared before them)
 
     juce::Label titleLabel, subtitleLabel;
     juce::ComboBox presetBox;
@@ -128,21 +163,27 @@ private:
     LevelMeter meter;
 
     // HARMONY
-    juce::ComboBox keyBox, scaleBox, chordBox, followBox;   // follow: Off / MIDI / Audio
-    juce::Label scaleHintLabel;   // explains when the scale combo is active
-    juce::Label followLabel;      // pixel caption above the follow combo
+    juce::ComboBox keyBox, targetBox, scaleBox, chordBox, followBox;   // follow: Off / MIDI / Audio
+    LedPill diatonicButton;       // build chord intervals from the scale
+    juce::Label followLabel;      // pixel caption above the chord source combo
+    juce::Label followHintLabel;  // context hint: non-chord target / no MIDI input
     Knob octaveKnob { "OCTAVE", Knob::Size::M };
     FollowInfoView followInfoView;
+    tr::FollowInfo& followInfoRef;   // shared reference for the MIDI-idle hint
 
-    // NOTES (columns: root / 3rd / 5th / 7th; the 7th column dims on triads)
+    // NOTES (variant A: role columns of GAIN knobs + a shared per-note panel)
     juce::Label roleHeader[4];
-    Knob gainKnobs[4]  { { "GAIN",  Knob::Size::S }, { "GAIN",  Knob::Size::S },
-                         { "GAIN",  Knob::Size::S }, { "GAIN",  Knob::Size::S } };
-    Knob fineKnobs[4]  { { "FINE",  Knob::Size::S }, { "FINE",  Knob::Size::S },
-                         { "FINE",  Knob::Size::S }, { "FINE",  Knob::Size::S } };
-    Knob widthKnobs[4] { { "WIDTH", Knob::Size::S }, { "WIDTH", Knob::Size::S },
-                         { "WIDTH", Knob::Size::S }, { "WIDTH", Knob::Size::S } };
-    LedPill allOctNoteButtons[4];   // per-note "AO" toggle under each WIDTH knob
+    juce::ToggleButton roleButtons[4];   // ROOT/3RD/5TH/7TH select (role colours)
+    Knob gainKnobs[4]  { { "GAIN", Knob::Size::S }, { "GAIN", Knob::Size::S },
+                         { "GAIN", Knob::Size::S }, { "GAIN", Knob::Size::S } };
+    // Per-role panel stacks (FINE + SPREAD + AO); only the selected role's
+    // stack is visible, all four stay attached to their own parameters.
+    Knob fineKnobs[4]  { { "FINE",   Knob::Size::S }, { "FINE",   Knob::Size::S },
+                         { "FINE",   Knob::Size::S }, { "FINE",   Knob::Size::S } };
+    Knob widthKnobs[4] { { "SPREAD", Knob::Size::S }, { "SPREAD", Knob::Size::S },
+                         { "SPREAD", Knob::Size::S }, { "SPREAD", Knob::Size::S } };
+    LedPill allOctNoteButtons[4];   // per-role "AO" toggle inside the panel
+    juce::Label notesHintLabel;     // explains the global-gain behaviour on other targets
 
     // RESONATOR (2x2 knobs + the global ALL OCT LED below)
     Knob overtonesKnob { "OVERTONES", Knob::Size::M };
@@ -178,13 +219,19 @@ private:
     LedPill crushPosButton;   // LED PRE/POST switch (captions both sides)
     TransferView transferView;
 
+    juce::TooltipWindow tooltipWindow { nullptr, 400 };
+
+    // Free window resize (0.75x..2.5x of the fixed 960x640 design size).
+    juce::ComponentBoundsConstrainer resizeConstrainer;
+    juce::ResizableCornerComponent resizeCorner { this, &resizeConstrainer };
+
     // Attachments must come after the controls they bind. Knob parameters are
     // bound by Knob::attach() itself; only combos and bare buttons are here.
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment>
-        rootAttachment, scaleAttachment, chordAttachment, followAttachment,
+        rootAttachment, targetAttachment, scaleAttachment, chordAttachment, followAttachment,
         syncAttachment, rateAttachment, filterTypeAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>
-        allOctAttachment,
+        allOctAttachment, diatonicAttachment,
         squashOnAttachment, crushOnAttachment, crushPosAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>
         allOctNoteAttachments[4];
@@ -192,15 +239,22 @@ private:
     std::atomic<float>* syncParam = nullptr;
     std::atomic<float>* chordParam = nullptr;
     std::atomic<float>* followParam = nullptr;
+    std::atomic<float>* targetParam = nullptr;
+    std::atomic<float>* diatonicParam = nullptr;
     bool applyingPreset = false;
     // Last preset index reflected in presetBox by syncPresetSelection(); the
     // timer only touches the combo when PresetManager::getCurrentPreset()
     // differs from this, so it never clobbers a fresh user pick.
     int lastSyncedPreset = -1;
-    // Cached 7th-chord state for updateSeventhColumn(); starts "on" because the
-    // constructor builds the 7TH header lit, so the first update applies the
-    // dimming for a triad instead of early-returning.
+    // Cached 7th-chord state for updateNotesEnableState(); starts "on" because
+    // the constructor builds the 7TH header lit, so the first update applies
+    // the dimming for a triad instead of early-returning.
     bool seventhColumnOn = true;
+    // Cached enable-state inputs (timer-guarded so nothing churns at 30 Hz).
+    bool notesChordTarget = true;
+    int lastTarget = -1;
+    int lastFollowHint = -1;   // 0 = hidden, 1 = non-chord hint, 2 = no-MIDI hint
+    int selectedRole = 0;      // NOTES panel selection (editor-local, no parameter)
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (TonalResonatorAudioProcessorEditor)
 };

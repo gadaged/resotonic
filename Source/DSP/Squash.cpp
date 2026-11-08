@@ -3,6 +3,29 @@
 namespace tr
 {
 
+namespace
+{
+    // Padé tanh (juce::dsp::FastMathApproximations); its error only grows past
+    // the documented +/-5 range, so beyond that the exact limit value is used
+    inline float fastTanh (float x) noexcept
+    {
+        return std::abs (x) > 5.0f ? (x > 0.0f ? 1.0f : -1.0f)
+                                   : juce::dsp::FastMathApproximations::tanh (x);
+    }
+
+    // soft/hard clip curve: shape crossfades tanh soft clip into the hard
+    // ceiling. Near-pure settings take the single branch (sh < 0.001 pure
+    // soft, sh > 0.999 pure clamp) instead of evaluating both halves.
+    inline float squashCurve (float v, float tc, float sh) noexcept
+    {
+        if (sh < 0.001f)
+            return tc * fastTanh (v / tc);
+        if (sh > 0.999f)
+            return juce::jlimit (-tc, tc, v);
+        return (1.0f - sh) * (tc * fastTanh (v / tc)) + sh * juce::jlimit (-tc, tc, v);
+    }
+}
+
 void SquashEngine::prepare (double sampleRate, int maxBlockSize)
 {
     fs = sampleRate;
@@ -181,7 +204,9 @@ void SquashEngine::process (juce::AudioBuffer<float>& buffer, bool noteOnHit,
             shapeSm     += aCtrl * (shapeT - shapeSm);
             biasSm      += aCtrl * (biasT - biasSm);
 
-            tArr[i]     = std::pow (10.0f, -amtSm / 20.0f);
+            // 10^(-amt/20) as exp2: -log2(10)/20 = -0.1660964047 (exp2 is much
+            // cheaper than pow and agrees to float precision)
+            tArr[i]     = std::exp2 (amtSm * -0.1660964047f);
             driveArr[i] = driveGainSm;
             shapeArr[i] = shapeSm;
             biasArr[i]  = biasSm;
@@ -210,9 +235,9 @@ void SquashEngine::process (juce::AudioBuffer<float>& buffer, bool noteOnHit,
                 // branches stay within +/-tc, so the |wet| <= t invariant holds;
                 // the resulting DC leaves through the wet-path DC blocker.
                 float v = upL[u] * dg + bs * tc * 0.4f;
-                upL[u] = (1.0f - sh) * (tc * std::tanh (v / tc)) + sh * juce::jlimit (-tc, tc, v);
+                upL[u] = squashCurve (v, tc, sh);
                 v = upR[u] * dg + bs * tc * 0.4f;
-                upR[u] = (1.0f - sh) * (tc * std::tanh (v / tc)) + sh * juce::jlimit (-tc, tc, v);
+                upR[u] = squashCurve (v, tc, sh);
             }
 
             float* wetPtrs[2] = { wetL, wetR };
@@ -226,9 +251,9 @@ void SquashEngine::process (juce::AudioBuffer<float>& buffer, bool noteOnHit,
                 const float tc = tArr[i], dg = driveArr[i], sh = shapeArr[i], bs = biasArr[i];
 
                 float v = dryL[i] * dg + bs * tc * 0.4f;
-                wetL[i] = (1.0f - sh) * (tc * std::tanh (v / tc)) + sh * juce::jlimit (-tc, tc, v);
+                wetL[i] = squashCurve (v, tc, sh);
                 v = dryR[i] * dg + bs * tc * 0.4f;
-                wetR[i] = (1.0f - sh) * (tc * std::tanh (v / tc)) + sh * juce::jlimit (-tc, tc, v);
+                wetR[i] = squashCurve (v, tc, sh);
             }
         }
 
@@ -284,7 +309,7 @@ void SquashEngine::process (juce::AudioBuffer<float>& buffer, bool noteOnHit,
 
     grDb.store (amtSm, std::memory_order_relaxed);
     env.store (envV, std::memory_order_relaxed);
-    t.store (std::pow (10.0f, -amtSm / 20.0f), std::memory_order_relaxed);
+    t.store (std::exp2 (amtSm * -0.1660964047f), std::memory_order_relaxed);
     shape.store (shapeSm, std::memory_order_relaxed);
     driveGain.store (driveGainSm, std::memory_order_relaxed);
 }

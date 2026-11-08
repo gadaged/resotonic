@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(TonalResonator VERSION 0.7.0 LANGUAGES C CXX)
+project(Resotonic VERSION 0.8.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -15,11 +15,11 @@ FetchContent_Declare(JUCE
     GIT_SHALLOW TRUE)
 FetchContent_MakeAvailable(JUCE)
 
-juce_add_plugin(TonalResonator
-    PRODUCT_NAME "Tonal Resonator"
-    COMPANY_NAME "ZCode"
-    PLUGIN_MANUFACTURER_CODE Zcde
-    PLUGIN_CODE Trsn
+juce_add_plugin(Resotonic
+    PRODUCT_NAME "Resotonic"
+    COMPANY_NAME "gadaged"
+    PLUGIN_MANUFACTURER_CODE Gdgd
+    PLUGIN_CODE Rstn
     FORMATS VST3 Standalone
     VST3_CATEGORIES Fx
     IS_SYNTH FALSE
@@ -31,7 +31,7 @@ juce_add_plugin(TonalResonator
     VST3_COPY_DIR "$ENV{LOCALAPPDATA}/Programs/Common/VST3"
 )
 
-juce_add_binary_data(TonalResonatorPresets SOURCES
+juce_add_binary_data(ResotonicPresets SOURCES
     Source/Presets/Data/Default.xml
     Source/Presets/Data/WarmBody.xml
     Source/Presets/Data/VocalAir.xml
@@ -57,7 +57,7 @@ juce_add_binary_data(TonalResonatorPresets SOURCES
     Source/Presets/Data/RainChoir.xml
     Source/Presets/Data/BitDrone.xml)
 
-target_sources(TonalResonator PRIVATE
+target_sources(Resotonic PRIVATE
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp
     Source/Parameters.cpp
@@ -72,21 +72,22 @@ target_sources(TonalResonator PRIVATE
     Source/GUI/SpectrumView.cpp
     Source/GUI/LevelMeter.cpp)
 
-target_compile_definitions(TonalResonator PUBLIC
+target_compile_definitions(Resotonic PUBLIC
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
-    JUCE_VST3_CAN_REPLACE_VST2=0)
+    JUCE_VST3_CAN_REPLACE_VST2=0
+    JUCE_DIRECT2D=1)
 
 if(MSVC)
     # non-ASCII string literals (e.g. the width label) must stay UTF-8 for juce::String
-    target_compile_options(TonalResonator PRIVATE /utf-8)
+    target_compile_options(Resotonic PRIVATE /utf-8)
 endif()
 
-target_link_libraries(TonalResonator
+target_link_libraries(Resotonic
     PRIVATE
         juce::juce_audio_utils
         juce::juce_dsp
-        TonalResonatorPresets
+        ResotonicPresets
     PUBLIC
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags

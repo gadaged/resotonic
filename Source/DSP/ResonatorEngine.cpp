@@ -20,6 +20,12 @@ void ResonatorEngine::prepare (double sampleRate)
 
     for (auto& g : bandGainDb)
         g = 0.0f;
+    for (auto& a : bandActive)
+        a = false;
+    for (auto& v : chainIn1)
+        v = 0.0f;
+    for (auto& v : chainIn2)
+        v = 0.0f;
     for (auto& f : glideFreq)
         f = 0.0f;
     for (auto& q : glideQ)
@@ -28,6 +34,12 @@ void ResonatorEngine::prepare (double sampleRate)
         c = 0;
     for (auto& p : prevEffAllOct)
         p = false;
+    for (auto& p : perNoteOct)
+        p = false;
+
+    prevNumSlots = 0;
+    prevHarmMax  = 0;
+    audioBandTop = 0;
 }
 
 void ResonatorEngine::process (juce::AudioBuffer<float>& buffer, const ControlSnapshot& cs,
@@ -40,18 +52,49 @@ void ResonatorEngine::process (juce::AudioBuffer<float>& buffer, const ControlSn
 
     const float nyquistLimit = (float) currentSampleRate * kNyquistGate;
 
-    // effective octave-series mode per note: the global switch ORs in the
+    // slot layout (clamped defensively: the snapshot comes from the processor,
+    // but the engine must stay safe for any input)
+    const int numSlots = juce::jlimit (1, kMaxSlots, cs.numSlots);
+    const int harmMax  = juce::jlimit (1, kMaxHarmonics,
+                                       juce::jmin (cs.numHarmonics, kMaxBands / numSlots));
+    const int targetTop = numSlots * kMaxHarmonics;   // stable slot*kMaxHarmonics layout
+
+    // A layout change (Target mode switch, harmonics knob) retunes the band
+    // frequencies in one step: a GLOBAL cooldown silences every slot while the
+    // banks re-target, same trick as the octave-series switch below.
+    if (prevNumSlots > 0 && (numSlots != prevNumSlots || harmMax != prevHarmMax))
+        for (int n = 0; n < kMaxSlots; ++n)
+            modeCooldown[n] = kModeCooldownChunks;
+    prevNumSlots = numSlots;
+    prevHarmMax  = harmMax;
+
+    // effective octave-series mode per slot: the global switch ORs in the
     // per-note toggles (read once per block, cheap). A mode change triggers a
-    // short per-note cooldown: the bands fade to silence, the frequencies jump
+    // short per-slot cooldown: the bands fade to silence, the frequencies jump
     // while inaudible, then the bands fade back in at the new positions.
-    bool effAllOct[kMaxNotes];
-    for (int n = 0; n < kMaxNotes; ++n)
+    bool effAllOct[kMaxSlots];
+    for (int n = 0; n < kMaxSlots; ++n)
     {
         effAllOct[n] = allOct || perNoteOct[n];
         if (effAllOct[n] != prevEffAllOct[n])
             modeCooldown[n] = kModeCooldownChunks;
         prevEffAllOct[n] = effAllOct[n];
     }
+
+    // growing chain: bands re-entering the layout must start clean (invariant:
+    // anything above audioBandTop is passthrough, it faded out before leaving)
+    if (audioBandTop < targetTop)
+    {
+        for (int b = audioBandTop; b < targetTop; ++b)
+        {
+            bandGainDb[b] = 0.0f;
+            bandActive[b] = false;
+            for (int ch = 0; ch < 2; ++ch)
+                bands[ch][b].setPassthrough();
+        }
+        audioBandTop = targetTop;
+    }
+    const int chainSlots  = audioBandTop / kMaxHarmonics;   // slots still in the chain
 
     float* channelData[2] = { buffer.getWritePointer (0),
                               numChannels > 1 ? buffer.getWritePointer (1) : nullptr };
@@ -62,12 +105,13 @@ void ResonatorEngine::process (juce::AudioBuffer<float>& buffer, const ControlSn
         const int chunk  = juce::jmin (kCoeffUpdateBlock, numSamples - start);
         const float alpha = 1.0f - std::exp (-(float) chunk / (kSmoothingTauSec * (float) currentSampleRate));
 
-        // glide note base frequencies in the log domain (musically even).
-        // A disabled slot (noteFreqs <= 0) freezes its last frequency: the
-        // bands fade out through the normal gain gate, never gliding to 0 Hz.
-        for (int n = 0; n < kMaxNotes; ++n)
+        // glide slot base frequencies in the log domain (musically even).
+        // A disabled slot (slotFreqs <= 0, or already outside the layout)
+        // freezes its last frequency: the bands fade out through the normal
+        // gain gate, never gliding to 0 Hz.
+        for (int n = 0; n < chainSlots; ++n)
         {
-            const float target = cs.noteFreqs[n];
+            const float target = n < numSlots ? cs.slotFreqs[n] : 0.0f;
             float f = glideFreq[n];
             if (target > 0.0f)
             {
@@ -82,10 +126,11 @@ void ResonatorEngine::process (juce::AudioBuffer<float>& buffer, const ControlSn
         }
 
         // Q from bandwidth in semitones: BW(f0) = f0 * (2^(st/24) - 2^(-st/24)),
-        // the per-note width multiplier applies on top of the global width
-        for (int n = 0; n < kMaxNotes; ++n)
+        // the per-slot width multiplier applies on top of the global width
+        for (int n = 0; n < chainSlots; ++n)
         {
-            const float st = cs.widthSt * cs.widthMults[n];
+            const float mult = n < numSlots ? cs.slotWidthMults[n] : 1.0f;
+            const float st = cs.widthSt * mult;
             const float targetQ = juce::jlimit (1.5f, 40.0f,
                 1.0f / (std::pow (2.0f, st / 24.0f) - std::pow (2.0f, -st / 24.0f)));
 
@@ -97,15 +142,20 @@ void ResonatorEngine::process (juce::AudioBuffer<float>& buffer, const ControlSn
                 glideQ[n] = targetQ;
         }
 
-        // --- update band coefficients ---
+        // --- update band coefficients + collect the active band list ---
+        int activeIdx[kMaxBands];
+        int activeCount = 0;
+        Biquad::Coeffs co;
+
+        bool beyondTargetQuiet = true;
         int band = 0;
-        for (int n = 0; n < kMaxNotes; ++n)
+        for (int n = 0; n < chainSlots; ++n)
         {
-            // disabled slot (7th of a triad): all of its bands converge to
-            // passthrough and the note is published as inactive; the check
-            // happens BEFORE the frequency math so a 0 Hz note can never
-            // produce a filter
-            const bool slotOff = cs.noteFreqs[n] <= 0.0f;
+            // disabled slot (7th of a triad, or already outside the layout):
+            // all of its bands converge to passthrough and the slot is
+            // published as inactive; the check happens BEFORE the frequency
+            // math so a 0 Hz slot can never produce a filter
+            const bool slotOff = n >= numSlots || cs.slotFreqs[n] <= 0.0f;
             const bool modeSwitching = modeCooldown[n] > 0;
 
             for (int h = 1; h <= kMaxHarmonics; ++h, ++band)
@@ -117,41 +167,91 @@ void ResonatorEngine::process (juce::AudioBuffer<float>& buffer, const ControlSn
                 // negative gains are notches by design (parameters guarantee the
                 // range): NO clamping here, a Biquad peaking cut of any depth is
                 // a valid filter
-                const float targetDb = (slotOff || modeSwitching) ? 0.0f
-                                     : cs.noteGainsDb[n]
-                                       + (h > 1 ? cs.overtonesDb - cs.rolloffDbOct * std::log2 ((float) h) : 0.0f);
                 float target = 0.0f;
-                if (! slotOff && glideFreq[n] > 0.0f && h <= cs.numHarmonics && freq < nyquistLimit)
-                    target = targetDb;
+                if (! slotOff && ! modeSwitching && glideFreq[n] > 0.0f
+                        && h <= harmMax && freq < nyquistLimit)
+                    target = cs.slotGainsDb[n]
+                             + (h > 1 ? cs.overtonesDb - cs.rolloffDbOct * std::log2 ((float) h) : 0.0f);
 
                 float g = bandGainDb[band] + alpha * (target - bandGainDb[band]);
                 if (std::abs (g) < 0.01f && std::abs (target) < 0.01f)
                     g = target;
                 bandGainDb[band] = g;
 
+                if (band >= targetTop && std::abs (g) > kGateEpsDb)
+                    beyondTargetQuiet = false;
+
                 // Gate near 0 dB: an idle band converges to identity and is bypassed
                 // within 0.1 dB of passthrough - no clicks on either transition.
                 // Magnitude check: negative gains (notches) must still build a filter.
-                for (int ch = 0; ch < 2; ++ch)
+                if (std::abs (g) > kGateEpsDb)
                 {
-                    if (std::abs (g) > kGateEpsDb) bands[ch][band].setPeaking ((float) currentSampleRate, freq, glideQ[n], g);
-                    else                           bands[ch][band].setPassthrough();
+                    // coefficients derived ONCE per band, applied to both channel
+                    // instances (the channels' filter memories stay separate)
+                    Biquad::computePeaking ((float) currentSampleRate, freq, glideQ[n], g, co);
+                    bands[0][band].setCoefficients (co);
+                    bands[1][band].setCoefficients (co);
+
+                    // re-entering band: seed the filter memory with the signal
+                    // history at its chain position (the previous active band's
+                    // output, or the chain input) - exactly what running it as
+                    // passthrough would have left there, so re-entry never clicks
+                    if (! bandActive[band])
+                    {
+                        for (int ch = 0; ch < 2; ++ch)
+                        {
+                            if (activeCount > 0)
+                            {
+                                const Biquad& prev = bands[ch][activeIdx[activeCount - 1]];
+                                bands[ch][band].seedPassthroughHistory (prev.lastOut1(), prev.lastOut2());
+                            }
+                            else
+                            {
+                                bands[ch][band].seedPassthroughHistory (chainIn1[ch], chainIn2[ch]);
+                            }
+                        }
+                        bandActive[band] = true;
+                    }
+
+                    activeIdx[activeCount++] = band;
+                }
+                else
+                {
+                    bands[0][band].setPassthrough();
+                    bands[1][band].setPassthrough();
+                    bandActive[band] = false;
                 }
             }
-
-            if (modeCooldown[n] > 0)
-                --modeCooldown[n];
         }
 
-        // --- audio: samples outer / channels inner ---
+        // shrinking chain: only once every band above the layout has fully
+        // converged to passthrough (they faded out while still in the chain)
+        if (audioBandTop > targetTop && beyondTargetQuiet)
+        {
+            for (int b = targetTop; b < audioBandTop; ++b)
+                for (int ch = 0; ch < 2; ++ch)
+                    bands[ch][b].setPassthrough();
+            audioBandTop = targetTop;
+        }
+
+        for (int n = 0; n < kMaxSlots; ++n)
+            if (modeCooldown[n] > 0)
+                --modeCooldown[n];
+
+        // --- audio: samples outer / channels inner. Gated bands are
+        // passthrough by construction, so only the active list is processed;
+        // chainIn keeps the chain-input history that re-entering bands seed
+        // their filter memory from (see the coefficient update above). ---
         for (int i = start; i < start + chunk; ++i)
         {
             for (int ch = 0; ch < numChannels; ++ch)
             {
                 float x = channelData[ch][i];
+                chainIn2[ch] = chainIn1[ch];
+                chainIn1[ch] = x;
                 auto& chain = bands[ch];
-                for (int b = 0; b < kMaxBands; ++b)
-                    x = chain[b].process (x);
+                for (int a = 0; a < activeCount; ++a)
+                    x = chain[activeIdx[a]].process (x);
                 channelData[ch][i] = x;
             }
         }
@@ -163,16 +263,25 @@ void ResonatorEngine::process (juce::AudioBuffer<float>& buffer, const ControlSn
     Snapshot snap;
     snap.sampleRate = currentSampleRate;
     for (int n = 0; n < kMaxNotes; ++n)
-        snap.noteFreqs[n] = cs.noteFreqs[n];
+        snap.noteFreqs[n] = n < numSlots ? cs.slotFreqs[n] : 0.0f;
 
     int band = 0;
-    for (int n = 0; n < kMaxNotes; ++n)
+    for (int n = 0; n < kMaxSlots; ++n)
     {
-        const bool slotOff = cs.noteFreqs[n] <= 0.0f;
+        const bool slotOff = n >= numSlots || cs.slotFreqs[n] <= 0.0f;
 
         for (int h = 1; h <= kMaxHarmonics; ++h, ++band)
         {
             auto& bs = snap.bands[band];
+            if (n >= numSlots)
+            {
+                bs.freq = 0.0f;              // outside the layout: publish silence
+                bs.gainDb = 0.0f;
+                bs.q = 1.0f;
+                bs.role = n;
+                bs.active = false;
+                continue;
+            }
             // actual band frequency, same formula as the coefficient update
             bs.freq   = slotOff ? 0.0f
                                 : glideFreq[n] * (effAllOct[n] ? kOctMult[h - 1] : (float) h);

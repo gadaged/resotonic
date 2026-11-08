@@ -12,9 +12,10 @@
 namespace tr
 {
 
-constexpr int   kMaxNotes         = 4;   // root / 3rd / 5th / 7th (4th slot active on 7th chords)
+constexpr int   kMaxNotes         = 4;   // chord slots: root / 3rd / 5th / 7th
+constexpr int   kMaxSlots         = 12;  // resonator slots: 4 (chord), 7 (scale), 12 (chromatic)
 constexpr int   kMaxHarmonics     = 10;
-constexpr int   kMaxBands         = kMaxNotes * kMaxHarmonics;
+constexpr int   kMaxBands         = kMaxSlots * kMaxHarmonics;  // only active pairs are processed
 constexpr float kGateEpsDb        = 0.1f;    // bands within this of 0 dB are bypassed
 constexpr float kNyquistGate      = 0.45f;   // band target freq must stay below this fraction of fs
 constexpr float kFreqClamp        = 0.475f;  // hard clamp fraction of fs inside Biquad
@@ -149,6 +150,9 @@ namespace ids
     constexpr const char* filterFreq = "filterFreq";
     constexpr const char* filterQ    = "filterQ";
 
+    constexpr const char* target     = "target";     // Chord / Scale / Chromatic
+    constexpr const char* diatonic   = "diatonic";   // build chord intervals from the scale
+
     constexpr const char* allOct     = "allOct";     // harmonics = octave series (f, 2f, 4f, ...) - all notes
     constexpr const char* allOctRoot    = "allOctRoot";    // per-note octave-series toggles
     constexpr const char* allOctThird   = "allOctThird";
@@ -209,16 +213,21 @@ inline void templateChordSemitones (int chordIdx, int outSemitones[kMaxNotes]) n
 }
 
 //==============================================================================
-// Control snapshot filled by the processor, consumed by ResonatorEngine
+// Control snapshot filled by the processor, consumed by ResonatorEngine.
+// TARGET=CHORD: 4 slots (root/3rd/5th/7th, per-note gain/fine/width).
+// TARGET=SCALE: numDegrees slots (all share gainRoot/fineRoot/global width).
+// TARGET=CHROMATIC: 12 slots (same shared params).
+// A slot with freq <= 0 is off; harmonics are capped so slots*numHarmonics <= kMaxBands.
 struct ControlSnapshot
 {
-    float noteFreqs[kMaxNotes]   = {};   // fundamentals incl. fine detune (Hz)
-    float noteGainsDb[kMaxNotes] = {};
-    float widthMults[kMaxNotes]  = {};
-    float overtonesDb   = 0.0f;
-    float rolloffDbOct  = 6.0f;
-    float widthSt       = 1.0f;
-    int   numHarmonics  = 6;
+    int   numSlots                  = 4;
+    float slotFreqs[kMaxSlots]      = {};   // fundamentals incl. fine (Hz); <= 0 = slot off
+    float slotGainsDb[kMaxSlots]    = {};
+    float slotWidthMults[kMaxSlots] = {};
+    float overtonesDb               = 0.0f;
+    float rolloffDbOct              = 0.0f;
+    float widthSt                   = 1.0f;
+    int   numHarmonics              = 6;
 };
 
 //==============================================================================
@@ -337,6 +346,7 @@ struct FollowInfo
 
     std::atomic<int> degree { -1 };   // scale degree of the followed note
     std::atomic<int> pc[kMaxNotes];   // pitch class of each resonator slot
+    std::atomic<int> midiIdleMs { 9999 }; // ms since the last incoming MIDI message
 };
 
 //==============================================================================

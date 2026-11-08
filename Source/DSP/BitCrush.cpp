@@ -50,6 +50,9 @@ void BitCrushEngine::process (juce::AudioBuffer<float>& buffer)
         // transparent shortcuts: closed mix, or >= 15 bits at ~native hold rate
         const bool bypass = mixSm < kMixGate || transparent;
 
+        // quantiser step is channel-independent: derive it once per sample
+        const float halfLevels = bypass ? 0.0f : std::exp2 (bitsSm - 1.0f);
+
         for (int ch = 0; ch < numChannels; ++ch)
         {
             const float x = chPtr[ch][i];
@@ -65,7 +68,6 @@ void BitCrushEngine::process (juce::AudioBuffer<float>& buffer)
                 }
 
                 // symmetric quantisation: round(x * levels/2) / (levels/2)
-                const float halfLevels = std::exp2 (bitsSm - 1.0f);
                 const float q = std::floor (held[ch] * halfLevels + 0.5f) / halfLevels;
                 y = x + mixSm * (q - x);
             }

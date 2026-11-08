@@ -25,7 +25,7 @@ public:
 
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override                  { return true; }
-    const juce::String getName() const override      { return "Tonal Resonator"; }
+    const juce::String getName() const override      { return "Resotonic"; }
     bool acceptsMidi() const override                { return true; }
     bool producesMidi() const override               { return false; }
     bool isMidiEffect() const override               { return false; }
@@ -44,6 +44,7 @@ public:
 
     //=== shared GUI state (thread-safe, see Parameters.h) ===
     tr::SpectrumFifo&      getSpectrumFifo()       { return spectrumFifo; }
+    tr::SpectrumFifo&      getInputFifo()          { return inputFifo; }    // raw input mono downmix
     tr::SnapshotPublisher& getSnapshotPublisher()  { return snapshotPub; }
     tr::LevelMeterSource&  getMeterSource()        { return meterSource; }
     tr::SquashMeters&      getSquashMeters()       { return squashMeters; }
@@ -59,6 +60,8 @@ private:
     std::atomic<float>* scaleParam      = nullptr;
     std::atomic<float>* chordParam      = nullptr;
     std::atomic<float>* followParam     = nullptr;
+    std::atomic<float>* targetParam     = nullptr;
+    std::atomic<float>* diatonicParam   = nullptr;
     std::atomic<float>* gainRootParam    = nullptr;
     std::atomic<float>* gainThirdParam   = nullptr;
     std::atomic<float>* gainFifthParam   = nullptr;
@@ -125,6 +128,7 @@ private:
     tr::LevelMeterSource meterSource;
     tr::SnapshotPublisher snapshotPub;
     tr::SpectrumFifo spectrumFifo;
+    tr::SpectrumFifo inputFifo;              // raw input mono downmix (pre crush/filter)
     tr::SquashMeters squashMeters;
     tr::FollowInfo followInfo;
 

@@ -4,14 +4,18 @@
 #else
  // offline tests build outside the plugin target: no JucePlugin_* defines exist
  #if ! defined (JucePlugin_VersionString)
-  #define JucePlugin_VersionString "0.7.0-test"
+  #define JucePlugin_VersionString "0.8.0-test"
  #endif
 #endif
 
 //==============================================================================
 TonalResonatorAudioProcessor::TonalResonatorAudioProcessor()
+    // v0.8: optional sidechain input bus (disabled by default). When the host
+    // feeds it and Follow = Audio is selected, the pitch follower taps the
+    // sidechain instead of the main input (see processBlock).
     : AudioProcessor (BusesProperties()
                           .withInput  ("Input",  juce::AudioChannelSet::stereo(), true)
+                          .withInput  ("Sidechain", juce::AudioChannelSet::stereo(), false)
                           .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "PARAMS", tr::createParameterLayout()),
       presetManager (apvts)
@@ -21,6 +25,8 @@ TonalResonatorAudioProcessor::TonalResonatorAudioProcessor()
     scaleParam      = apvts.getRawParameterValue (tr::ids::scale);
     chordParam      = apvts.getRawParameterValue (tr::ids::chord);
     followParam     = apvts.getRawParameterValue (tr::ids::follow);
+    targetParam     = apvts.getRawParameterValue (tr::ids::target);
+    diatonicParam   = apvts.getRawParameterValue (tr::ids::diatonic);
     gainRootParam    = apvts.getRawParameterValue (tr::ids::gainRoot);
     gainThirdParam   = apvts.getRawParameterValue (tr::ids::gainThird);
     gainFifthParam   = apvts.getRawParameterValue (tr::ids::gainFifth);
@@ -97,7 +103,13 @@ bool TonalResonatorAudioProcessor::isBusesLayoutSupported (const BusesLayout& la
 {
     const auto& in  = layouts.getMainInputChannelSet();
     const auto& out = layouts.getMainOutputChannelSet();
-    return in == out && (in == juce::AudioChannelSet::stereo() || in == juce::AudioChannelSet::mono());
+    if (in != out || ! (in == juce::AudioChannelSet::stereo() || in == juce::AudioChannelSet::mono()))
+        return false;
+
+    // v0.8 optional sidechain bus (audio-follow tap): either disabled or the
+    // same channel set as the main bus
+    const auto sidechain = layouts.getChannelSet (true, 1);
+    return sidechain == juce::AudioChannelSet::disabled() || sidechain == in;
 }
 
 void TonalResonatorAudioProcessor::removeHeldNote (int note) noexcept
@@ -118,12 +130,17 @@ void TonalResonatorAudioProcessor::processBlock (juce::AudioBuffer<float>& buffe
 {
     juce::ScopedNoDenormals noDenormals;
 
+    // NOTE: with the sidechain bus enabled the block buffer carries extra
+    // channels AFTER the main bus channels - everything below only ever
+    // touches the main in/out pair, so the channel count comes from the main
+    // bus, not from the raw buffer.
     const int numSamples  = buffer.getNumSamples();
-    const int numChannels = juce::jmin (2, buffer.getNumChannels());
+    const int numChannels = juce::jmin (getMainBusNumOutputChannels(), buffer.getNumChannels());
     if (numSamples <= 0 || numChannels <= 0)
         return;
 
-    // dry copy of the raw input (the mix crossfades wet against unprocessed audio)
+    // dry copy of the raw input (the mix crossfades wet against unprocessed
+    // audio); also the raw-input tap for the GUI input fifo, written below
     for (int ch = 0; ch < numChannels; ++ch)
         dryBuffer.copyFrom (ch, 0, buffer, ch, 0, numSamples);
 
@@ -141,7 +158,6 @@ void TonalResonatorAudioProcessor::processBlock (juce::AudioBuffer<float>& buffe
         else if (msg.isNoteOn())
         {
             noteOnHit = true;
-            lastMidiMs = juce::Time::getMillisecondCounterHiRes();
             const int note = msg.getNoteNumber();
             removeHeldNote (note);           // retrigger moves an existing note to the top
             if (heldCount < kHeldCapacity)
@@ -153,6 +169,9 @@ void TonalResonatorAudioProcessor::processBlock (juce::AudioBuffer<float>& buffe
             heldCount = 0;                   // all notes off / all sound off
         }
     }
+    // v0.8: ANY incoming MIDI message counts as activity (FollowInfo.midiIdleMs)
+    if (midiMessages.getNumEvents() > 0)
+        lastMidiMs = juce::Time::getMillisecondCounterHiRes();
 
     // --- playhead ---
     double bpm = 120.0, ppq = 0.0;
@@ -173,20 +192,45 @@ void TonalResonatorAudioProcessor::processBlock (juce::AudioBuffer<float>& buffe
     const int chordIdx  = juce::jlimit (0, tr::kNumChords - 1, juce::roundToInt (chordParam->load()));
     // Follow Mode: 0 = Off, 1 = MIDI (LIFO stack), 2 = Audio (pitch detector)
     const int followIdx = juce::jlimit (0, 2, juce::roundToInt (followParam->load()));
+    // v0.8 Target: 0 = Chord (4 note slots), 1 = Scale (all degrees), 2 = Chromatic (12)
+    const int targetIdx = juce::jlimit (0, 2, juce::roundToInt (targetParam->load()));
+    const bool diatonicOn = diatonicParam->load() >= 0.5f;
 
-    // --- audio follow: feed the pitch detector with the raw input (before
-    // crushPre/filter, the same tap the dry mix is taken from) ---
+    // --- audio follow: feed the pitch detector with a raw mono downmix (before
+    // crushPre/filter, the same tap the dry mix is taken from). v0.8: when the
+    // host feeds the optional sidechain bus, the sidechain IS the tap - that
+    // lets the follower track e.g. a dedicated vocal send instead of the main
+    // input; without sidechain the main-input downmix is used as before. ---
     if (followIdx == 2)
     {
         if (lastFollowIdx != 2)              // (re-)entered Audio mode: drop any
             pitchFollow.reset();             // stale lock from a previous pass
+
+        const auto sidechain = getBusBuffer (buffer, true, 1);
+        const float* tap[2] = { nullptr, nullptr };
+        int tapChannels = 0;
+        if (sidechain.getNumChannels() > 0)
+        {
+            tapChannels = juce::jmin (2, sidechain.getNumChannels());
+            tap[0] = sidechain.getReadPointer (0);
+            if (tapChannels > 1)
+                tap[1] = sidechain.getReadPointer (1);
+        }
+        else
+        {
+            tapChannels = numChannels;
+            tap[0] = buffer.getReadPointer (0);
+            if (tapChannels > 1)
+                tap[1] = buffer.getReadPointer (1);
+        }
+
         auto* mono = followMono.getWritePointer (0);
-        const float invCh = 1.0f / (float) numChannels;
+        const float invCh = 1.0f / (float) tapChannels;
         for (int i = 0; i < numSamples; ++i)
         {
-            float s = buffer.getReadPointer (0)[i];
-            if (numChannels > 1)
-                s += buffer.getReadPointer (1)[i];
+            float s = tap[0][i];
+            if (tap[1] != nullptr)
+                s += tap[1][i];
             mono[i] = s * invCh;
         }
         pitchFollow.process (mono, numSamples);
@@ -194,85 +238,123 @@ void TonalResonatorAudioProcessor::processBlock (juce::AudioBuffer<float>& buffe
     lastFollowIdx = followIdx;
 
     tr::ControlSnapshot cs;
-    cs.noteGainsDb[0] = gainRootParam->load();
-    cs.noteGainsDb[1] = gainThirdParam->load();
-    cs.noteGainsDb[2] = gainFifthParam->load();
-    cs.noteGainsDb[3] = gainSeventhParam->load();
+    const float noteGainsDb[tr::kMaxNotes] = { gainRootParam->load(), gainThirdParam->load(),
+                                               gainFifthParam->load(), gainSeventhParam->load() };
     const float fineCents[tr::kMaxNotes] = { fineRootParam->load(), fineThirdParam->load(),
                                              fineFifthParam->load(), fineSeventhParam->load() };
-    cs.widthMults[0] = widthRootParam->load();
-    cs.widthMults[1] = widthThirdParam->load();
-    cs.widthMults[2] = widthFifthParam->load();
-    cs.widthMults[3] = widthSeventhParam->load();
+    const float widthMults[tr::kMaxNotes] = { widthRootParam->load(), widthThirdParam->load(),
+                                              widthFifthParam->load(), widthSeventhParam->load() };
     cs.overtonesDb  = overtonesParam->load();
     cs.rolloffDbOct = rolloffParam->load();
     cs.widthSt      = widthParam->load();
-    cs.numHarmonics = juce::jlimit (1, tr::kMaxHarmonics, juce::roundToInt (harmonicsParam->load()));
 
-    // --- harmony: follow a pitch class (MIDI or Audio), else static chord ---
-    // semis[n] < 0 marks a disabled slot (triads have no 7th); the resonator
-    // band group then passes audio through untouched.
-    int semis[tr::kMaxNotes] = {};
+    const double baseMidi = 12.0 * (octave + 1) + rootPc;   // e.g. C3 -> MIDI 48
+    const double fineRootFactor = std::pow (2.0, fineCents[0] / 1200.0);
+
+    int slotSemis[tr::kMaxSlots] = {};   // semitone offsets relative to the key root
+    int numSlots = 0;
     int followDegree = -1;               // published to the GUI (-1 = not following)
 
-    int followPc = -1;                   // pitch class relative to the key root
-    if (followIdx == 1 && heldCount > 0)
+    if (targetIdx == 1 || targetIdx == 2)
     {
-        // LIFO top: the most recent note still held
-        const int latest = heldNotes[heldCount - 1];
-        followPc = ((latest - rootPc) % 12 + 12) % 12;
-    }
-    else if (followIdx == 2 && pitchFollow.isActive())
-    {
-        // detector returns an absolute pitch class; harmonisation is relative
-        followPc = ((pitchFollow.getPitchClass() - rootPc) % 12 + 12) % 12;
-    }
-
-    if (followPc >= 0)
-    {
-        followDegree = tr::followPcToSemitones (followPc, scaleIdx, chordIdx, semis);
-    }
-    else if (tr::kChords[chordIdx].diatonic)
-    {
-        int degs[tr::kMaxNotes];
-        tr::diatonicChordDegrees (0, false, degs);   // static "Scale" chord: tonic = degree 0
-        for (int n = 0; n < tr::kMaxNotes; ++n)
-            semis[n] = degs[n] < 0 ? -1 : tr::degreeToSemitone (scaleIdx, degs[n]);
+        // --- TARGET = SCALE / CHROMATIC: every slot shares the root params
+        // (gainRoot / fineRoot, width multiplier 1). Follow input is IGNORED in
+        // these modes (degree stays -1): the slots already cover the whole set.
+        numSlots = (targetIdx == 1) ? tr::kScales[scaleIdx].numDegrees : 12;
+        for (int k = 0; k < numSlots; ++k)
+        {
+            slotSemis[k] = (targetIdx == 1) ? tr::degreeToSemitone (scaleIdx, k) : k;
+            cs.slotGainsDb[k]    = noteGainsDb[0];
+            cs.slotWidthMults[k] = 1.0f;
+            cs.slotFreqs[k] = (float) (tr::midiToFreq (baseMidi + slotSemis[k]) * fineRootFactor);
+        }
     }
     else
     {
-        tr::templateChordSemitones (chordIdx, semis);
-    }
+        // --- TARGET = CHORD: 4 note slots with per-note gain/fine/width.
+        // Follow (MIDI or Audio) is only active in this mode. ---
+        numSlots = tr::kMaxNotes;
 
-    const double baseMidi = 12.0 * (octave + 1) + rootPc;   // e.g. C3 -> MIDI 48
-    for (int n = 0; n < tr::kMaxNotes; ++n)
-    {
-        if (semis[n] < 0)
+        // harmony: follow a pitch class (MIDI or Audio), else static chord
+        int followPc = -1;                   // pitch class relative to the key root
+        if (followIdx == 1 && heldCount > 0)
         {
-            cs.noteFreqs[n] = 0.0f;      // slot off: engine passes the band through
-            continue;
+            // LIFO top: the most recent note still held
+            const int latest = heldNotes[heldCount - 1];
+            followPc = ((latest - rootPc) % 12 + 12) % 12;
         }
-        cs.noteFreqs[n] = (float) (tr::midiToFreq (baseMidi + semis[n])
-                                   * std::pow (2.0, fineCents[n] / 1200.0));
+        else if (followIdx == 2 && pitchFollow.isActive())
+        {
+            // detector returns an absolute pitch class; harmonisation is relative
+            followPc = ((pitchFollow.getPitchClass() - rootPc) % 12 + 12) % 12;
+        }
+
+        // semis[n] < 0 marks a disabled slot (triads have no 7th); the resonator
+        // band group then passes audio through untouched.
+        if (followPc >= 0)
+        {
+            // diatonic harmonisation of the followed note
+            followDegree = tr::followPcToSemitones (followPc, scaleIdx, chordIdx, slotSemis);
+        }
+        else if (diatonicOn || tr::kChords[chordIdx].diatonic)
+        {
+            // chord intervals from the scale (tonic = degree 0): d, d+2, d+4
+            // [, d+6]; the is7th flag of the selected chord type decides the
+            // fourth slot. The legacy chord index 9 ("Scale" type, migrated to
+            // diatonic=1 on state load) resolves to the same branch.
+            int degs[tr::kMaxNotes];
+            tr::diatonicChordDegrees (0, tr::kChords[chordIdx].is7th, degs);
+            for (int n = 0; n < tr::kMaxNotes; ++n)
+                slotSemis[n] = degs[n] < 0 ? -1 : tr::degreeToSemitone (scaleIdx, degs[n]);
+        }
+        else
+        {
+            tr::templateChordSemitones (chordIdx, slotSemis);
+        }
+
+        for (int n = 0; n < tr::kMaxNotes; ++n)
+        {
+            cs.slotGainsDb[n]    = noteGainsDb[n];
+            cs.slotWidthMults[n] = widthMults[n];
+            cs.slotFreqs[n] = slotSemis[n] < 0 ? 0.0f
+                : (float) (tr::midiToFreq (baseMidi + slotSemis[n])
+                           * std::pow (2.0, fineCents[n] / 1200.0));
+        }
     }
 
-    // --- publish the actual resonator notes / follow degree to the GUI ---
+    // v0.8: keep the worst-case band count at the v0.7 level (4 slots x 10
+    // harmonics = kMaxNotes * kMaxHarmonics): wider targets trade harmonics for
+    // slots - Chord keeps 10, Scale caps at 5, Chromatic at 3 harmonics/slot.
+    constexpr int kActiveBandBudget = tr::kMaxNotes * tr::kMaxHarmonics;
+    cs.numSlots     = numSlots;
+    cs.numHarmonics = juce::jmin (
+        juce::jlimit (1, tr::kMaxHarmonics, juce::roundToInt (harmonicsParam->load())),
+        kActiveBandBudget / numSlots);
+
+    // --- publish the actual resonator notes / follow state to the GUI ---
     for (int n = 0; n < tr::kMaxNotes; ++n)
     {
-        const int pc = semis[n] < 0 ? -1 : (((int) baseMidi + semis[n]) % 12 + 12) % 12;
+        const int pc = (n < numSlots && slotSemis[n] >= 0)
+            ? (((int) baseMidi + slotSemis[n]) % 12 + 12) % 12 : -1;
         followInfo.pc[n].store (pc, std::memory_order_relaxed);
     }
     followInfo.degree.store (followDegree, std::memory_order_relaxed);
+    // v0.8: ms since the last MIDI message (clamped; 9999 = no MIDI recently)
+    const double idleMs = lastMidiMs > 0.0
+        ? (juce::Time::getMillisecondCounterHiRes() - lastMidiMs) : 9999.0;
+    followInfo.midiIdleMs.store (juce::jlimit (0, 9999, (int) idleMs), std::memory_order_relaxed);
 
     // --- engine chain: crushPre -> tone -> resonator -> squash -> crushPost ---
-    // octave-series mode: global switch OR per-note toggle
+    // octave-series mode: global switch OR per-note toggle. The per-note
+    // toggles belong to the chord slots; Scale/Chromatic targets respond to
+    // the global switch only.
     const bool globalAllOct = allOctParam->load() >= 0.5f;
     const bool perNoteAllOct[tr::kMaxNotes] =
     {
-        allOctRootParam->load()    >= 0.5f,
-        allOctThirdParam->load()   >= 0.5f,
-        allOctFifthParam->load()   >= 0.5f,
-        allOctSeventhParam->load() >= 0.5f,
+        targetIdx == 0 && allOctRootParam->load()    >= 0.5f,
+        targetIdx == 0 && allOctThirdParam->load()   >= 0.5f,
+        targetIdx == 0 && allOctFifthParam->load()   >= 0.5f,
+        targetIdx == 0 && allOctSeventhParam->load() >= 0.5f,
     };
     engine.setMode (globalAllOct, perNoteAllOct);
 
@@ -338,7 +420,10 @@ void TonalResonatorAudioProcessor::processBlock (juce::AudioBuffer<float>& buffe
         dryPos = (dryPos + 1) & (kDryDelayCap - 1);
     }
 
-    for (int ch = numChannels; ch < buffer.getNumChannels(); ++ch)
+    // with the sidechain enabled the buffer carries its channels after the
+    // main pair - only true (main-bus) output channels must ever be silenced
+    const int numMainOut = juce::jmin (buffer.getNumChannels(), getMainBusNumOutputChannels());
+    for (int ch = numChannels; ch < numMainOut; ++ch)
         buffer.clear (ch, 0, numSamples);
 
     // --- meters (post-fader) ---
@@ -360,11 +445,15 @@ void TonalResonatorAudioProcessor::processBlock (juce::AudioBuffer<float>& buffe
     meterSource.push (rms[0], numChannels > 1 ? rms[1] : rms[0],
                       peak[0], numChannels > 1 ? peak[1] : peak[0]);
 
-    // --- spectrum feed (mono downmix, written in <=2048 sample chunks) ---
+    // --- spectrum feeds (mono downmixes, written in <=2048 sample chunks) ---
+    // spectrumFifo: processed output (as before); inputFifo (v0.8): the RAW
+    // input (the dryBuffer copy made before crush/filter), always written.
     constexpr int kSpecChunk = 2048;
     float monoBuf[kSpecChunk];
     const float* chanPtrs[2] = { buffer.getReadPointer (0),
                                  numChannels > 1 ? buffer.getReadPointer (1) : nullptr };
+    const float* inPtrs[2]   = { dryBuffer.getReadPointer (0),
+                                 numChannels > 1 ? dryBuffer.getReadPointer (1) : nullptr };
     for (int start = 0; start < numSamples; start += kSpecChunk)
     {
         const int n = juce::jmin (kSpecChunk, numSamples - start);
@@ -376,6 +465,15 @@ void TonalResonatorAudioProcessor::processBlock (juce::AudioBuffer<float>& buffe
             monoBuf[i] = s / (float) numChannels;
         }
         spectrumFifo.write (monoBuf, n);
+
+        for (int i = 0; i < n; ++i)
+        {
+            float s = inPtrs[0][start + i];
+            if (inPtrs[1] != nullptr)
+                s += inPtrs[1][start + i];
+            monoBuf[i] = s / (float) numChannels;
+        }
+        inputFifo.write (monoBuf, n);
     }
 }
 
@@ -402,6 +500,28 @@ void TonalResonatorAudioProcessor::setStateInformation (const void* data, int si
     if (const auto xml = getXmlFromBinary (data, sizeInBytes);
         xml != nullptr && xml->hasTagName (apvts.state.getType()))
     {
+        // v0.8 migration: chord index 9 was the old "Scale" chord type, now
+        // replaced by the diatonic toggle (+ chord 0). Rewrite the XML BEFORE
+        // replaceState so the chord parameter never sits on the legacy index.
+        for (auto* paramXml = xml->getFirstChildElement(); paramXml != nullptr;
+             paramXml = paramXml->getNextElement())
+        {
+            if (paramXml->hasTagName ("PARAM") && paramXml->compareAttribute ("id", tr::ids::chord)
+                && paramXml->getIntAttribute ("value", 0) == 9)
+            {
+                paramXml->setAttribute ("value", 0);
+                if (auto* diaXml = xml->getChildByAttribute ("id", tr::ids::diatonic))
+                    diaXml->setAttribute ("value", 1);
+                else
+                {
+                    auto* newDia = xml->createNewChildElement ("PARAM");
+                    newDia->setAttribute ("id", tr::ids::diatonic);
+                    newDia->setAttribute ("value", 1);
+                }
+                break;
+            }
+        }
+
         // States saved before the "version" attribute load as-is (same format);
         // future format migrations branch on xml->getStringAttribute ("version").
         apvts.replaceState (juce::ValueTree::fromXml (*xml));

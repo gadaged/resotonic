@@ -7,6 +7,9 @@ rem builds it without PluginEditor.h) plus the JUCE modules it needs.
 rem Compiled in three cl passes (test/project, GUI-heavy JUCE modules, audio
 rem modules + link) so each pass releases compiler heap before the next -
 rem a single mega-invocation runs out of heap (C1060) on juce_graphics.
+rem v0.8: /STACK:16M - the harness builds several full TonalResonatorAudioProcessor
+rem instances on the main thread's stack (each embeds the Squash / PitchFollow /
+rem Resonator engines); the 1 MB default reserve overflowed at startup.
 
 set "PROJ=%~dp0.."
 set "JUCE=%PROJ%\build\_deps\juce-src\modules"
@@ -96,7 +99,7 @@ cl %CFLAGS% %INC% %DEFS% ^
   /link user32.lib gdi32.lib winmm.lib ole32.lib oleaut32.lib uuid.lib ^
         ws2_32.lib shlwapi.lib shell32.lib advapi32.lib version.lib ^
         wininet.lib Imm32.lib Rpcrt4.lib comctl32.lib dwmapi.lib ^
-        winspool.lib comdlg32.lib
+        winspool.lib comdlg32.lib /STACK:16777216
 if errorlevel 1 goto :failed
 
 popd

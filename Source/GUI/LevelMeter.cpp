@@ -60,6 +60,24 @@ void LevelMeter::update()
             clipUntil[ch] = now + clipHoldSec;
     }
 
+    // Repaint only when a level rounded to 0.1 dB moved or a clip LED state
+    // flipped - at rest (and during static audio) paint() is skipped.
+    const int r0 = (int) std::round (channels[0].rmsDb * 10.0f);
+    const int r1 = (int) std::round (channels[1].rmsDb * 10.0f);
+    const int p0 = (int) std::round (channels[0].peakDb * 10.0f);
+    const int p1 = (int) std::round (channels[1].peakDb * 10.0f);
+    const bool clip0 = now < clipUntil[0];
+    const bool clip1 = now < clipUntil[1];
+
+    if (r0 == lastRepaint[0] && r1 == lastRepaint[1]
+        && p0 == lastRepaint[2] && p1 == lastRepaint[3]
+        && clip0 == lastClipLit[0] && clip1 == lastClipLit[1])
+        return;
+
+    lastRepaint[0] = r0;  lastRepaint[1] = r1;
+    lastRepaint[2] = p0;  lastRepaint[3] = p1;
+    lastClipLit[0] = clip0;
+    lastClipLit[1] = clip1;
     repaint();
 }
 

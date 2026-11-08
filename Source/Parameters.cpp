@@ -141,6 +141,18 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     layout.add (std::make_unique<AudioParameterBool> (
         ParameterID { ids::crushOn, 1 }, "Crush On", true));
 
+    // v0.8 additions live at the end of the list: existing parameter indices
+    // (and the saved-state / preset formats) must never shift
+    // Target: which set the resonator slots cover - Chord (up to 4 notes with
+    // per-note gain/fine/width), Scale (all degrees, shared root params) or
+    // Chromatic (all 12 pitch classes, shared root params)
+    layout.add (std::make_unique<AudioParameterChoice> (
+        ParameterID { ids::target, 1 }, "Target", StringArray { "Chord", "Scale", "Chromatic" }, 0));
+    // Diatonic: build the chord intervals from the selected scale
+    // (d, d+2, d+4 [, d+6 for 7th chords]) instead of the fixed chord template
+    layout.add (std::make_unique<AudioParameterBool> (
+        ParameterID { ids::diatonic, 1 }, "Diatonic", false));
+
     return layout;
 }
 

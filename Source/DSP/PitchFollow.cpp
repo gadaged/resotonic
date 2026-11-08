@@ -71,6 +71,65 @@ void PitchFollowEngine::process (const float* mono, int numSamples) noexcept
     }
 }
 
+float PitchFollowEngine::computeNsdf (int lo, int hi) noexcept
+{
+    // --- NSDF (McLeod): nsdf[L] = 2*sum(x[i]*x[i+L]) / (sum x[i]^2 + sum x[i+L]^2) ---
+    // Amplitude-independent, so the first harmonic period wins over multiples;
+    // the denominator sums come from prefix sums of squares (O(1) per lag).
+    // float sums: the ~1e-6 relative error is far below every decision gate.
+    cumSq[0] = 0.0f;
+    for (int i = 0; i < kWindow; ++i)
+        cumSq[i + 1] = cumSq[i] + linBuf[i] * linBuf[i];
+
+    float globalMax = 0.0f;
+    for (int lag = lo; lag <= hi; ++lag)
+    {
+        float sum = 0.0f;
+        const int n = kWindow - lag;
+        for (int i = 0; i < n; ++i)
+            sum += linBuf[i] * linBuf[i + lag];
+        const float den = cumSq[n] + (cumSq[kWindow] - cumSq[lag]);
+        nsdf[lag] = den > 1.0e-12f ? 2.0f * sum / den : 0.0f;
+        globalMax = juce::jmax (globalMax, nsdf[lag]);
+    }
+    return globalMax;
+}
+
+void PitchFollowEngine::pickPeak (int plo, int phi, float thresh,
+                                  int& peakLag, float& peakVal) noexcept
+{
+    // --- peak picking (MPM v3): scan lags SMALL -> LARGE (high -> low
+    // frequencies) and take the FIRST local maximum >= 0.85 * global max.
+    // A small lag is a high frequency, so period multiples (subharmonics,
+    // e.g. the G2 ghost of a G2+D3+G3 chord) can never win over an equally
+    // strong shorter-period reading.
+    int bestLag = -1;
+    float bestVal = 0.0f;
+    peakLag = -1;
+    peakVal = 0.0f;
+    for (int lag = plo; lag <= phi; ++lag)
+    {
+        const float v = nsdf[lag];
+        if (v > bestVal)
+        {
+            bestVal = v;
+            bestLag = lag;                       // global argmax as the fallback
+        }
+        const bool isLocalMax = v > nsdf[lag - 1] && v >= nsdf[lag + 1];
+        if (isLocalMax && v >= thresh)
+        {
+            peakLag = lag;
+            peakVal = v;
+            break;
+        }
+    }
+    if (peakLag < 0)
+    {
+        peakLag = bestLag;                       // noisy frame: keep the best effort
+        peakVal = bestVal;
+    }
+}
+
 void PitchFollowEngine::runDetection() noexcept
 {
     // linear copy of the ring (prefix sums need a linear layout)
@@ -78,10 +137,10 @@ void PitchFollowEngine::runDetection() noexcept
         linBuf[i] = window[(windowPos + i) & kWindowMask];
 
     // window energy (silence gate)
-    double energy = 0.0;
+    float energy = 0.0f;
     for (int i = 0; i < kWindow; ++i)
-        energy += (double) linBuf[i] * (double) linBuf[i];
-    const double rms = std::sqrt (energy / (double) kWindow);
+        energy += linBuf[i] * linBuf[i];
+    const float rms = std::sqrt (energy / (float) kWindow);
 
     if (rms < kSilenceRms)
     {
@@ -101,57 +160,46 @@ void PitchFollowEngine::runDetection() noexcept
     }
     silenceSec = 0.0;
 
-    // --- NSDF (McLeod): nsdf[L] = 2*sum(x[i]*x[i+L]) / (sum x[i]^2 + sum x[i+L]^2) ---
-    // Amplitude-independent, so the first harmonic period wins over multiples;
-    // the denominator sums come from prefix sums of squares (O(1) per lag).
-    cumSq[0] = 0.0;
-    for (int i = 0; i < kWindow; ++i)
-        cumSq[i + 1] = cumSq[i] + (double) linBuf[i] * (double) linBuf[i];
+    // full nominal lag range; the +1/-1 guards keep the picker's nsdf[lag +/- 1]
+    // reads and the parabolic refinement inside the computed range
+    const int fullLo = juce::jmax (1, lagMin - 1);
+    const int fullHi = juce::jmin (kWindow - 2, lagMax + 1);
 
-    const int lo = juce::jmax (1, lagMin - 1);
-    const int hi = juce::jmin (kWindow - 2, lagMax + 1);
-    double globalMax = 0.0;
-    for (int lag = lo; lag <= hi; ++lag)
+    // locked with a confident reading: restrict the search to +/- 1 octave
+    // around the previous f0 (lag range [fsDecim/(2*f0), fsDecim/(f0/2)]). The
+    // octave guard and first-peak logic are untouched; when the restricted
+    // window finds nothing usable the FULL range is re-scanned below, so large
+    // interval jumps still track (one extra pass only in that rare case).
+    int lo = fullLo, hi = fullHi;
+    bool restricted = false;
+    if (activePc >= 0 && activeF0 > 0.0 && activeConf >= (double) kConfidenceGate)
     {
-        double sum = 0.0;
-        const int n = kWindow - lag;
-        for (int i = 0; i < n; ++i)
-            sum += (double) linBuf[i] * (double) linBuf[i + lag];
-        const double den = cumSq[n] + (cumSq[kWindow] - cumSq[lag]);
-        nsdf[lag] = den > 1.0e-12 ? 2.0 * sum / den : 0.0;
-        globalMax = juce::jmax (globalMax, nsdf[lag]);
-    }
-
-    // --- peak picking (MPM v3): scan lags SMALL -> LARGE (high -> low
-    // frequencies) and take the FIRST local maximum >= 0.85 * global max.
-    // A small lag is a high frequency, so period multiples (subharmonics,
-    // e.g. the G2 ghost of a G2+D3+G3 chord) can never win over an equally
-    // strong shorter-period reading.
-    int peakLag = -1;
-    double peakVal = 0.0, bestVal = 0.0;
-    int bestLag = -1;
-    const double thresh = kPeakThreshold * globalMax;
-    for (int lag = lagMin; lag <= lagMax; ++lag)
-    {
-        const double v = nsdf[lag];
-        if (v > bestVal)
+        const double fsDecim = fs / (double) kDecimFactor;
+        const int lagLo = (int) std::floor (fsDecim / (activeF0 * 2.0));   // f0 max = 2*f0
+        const int lagHi = (int) std::ceil  (fsDecim / (activeF0 * 0.5));   // f0 min = f0/2
+        const int rLo = juce::jmax (fullLo, lagLo - 1);
+        const int rHi = juce::jmin (fullHi, lagHi + 1);
+        if (juce::jmax (lagMin, rLo + 1) <= juce::jmin (lagMax, rHi - 1))
         {
-            bestVal = v;
-            bestLag = lag;                       // global argmax as the fallback
-        }
-        const bool isLocalMax = v > nsdf[lag - 1] && v >= nsdf[lag + 1];
-        if (isLocalMax && v >= thresh)
-        {
-            peakLag = lag;
-            peakVal = v;
-            break;
+            lo = rLo;
+            hi = rHi;
+            restricted = true;
         }
     }
-    if (peakLag < 0)
+
+    float globalMax = computeNsdf (lo, hi);
+    int peakLag;
+    float peakVal;
+    pickPeak (juce::jmax (lagMin, lo + 1), juce::jmin (lagMax, hi - 1),
+              kPeakThreshold * globalMax, peakLag, peakVal);
+
+    if (restricted && peakVal < (float) kConfidenceGate)
     {
-        peakLag = bestLag;                       // noisy frame: keep the best effort
-        peakVal = bestVal;
+        // escape: nothing usable near the locked f0 - rescan the full range
+        globalMax = computeNsdf (fullLo, fullHi);
+        pickPeak (lagMin, lagMax, kPeakThreshold * globalMax, peakLag, peakVal);
     }
+
     if (peakLag <= 0)
         return;
 

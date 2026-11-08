@@ -2,7 +2,7 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
-// Shared dark palette for the Tonal Resonator GUI.
+// Shared dark palette for the Resotonic GUI.
 namespace trgui
 {
     inline constexpr juce::uint32 background = 0xff16161a;

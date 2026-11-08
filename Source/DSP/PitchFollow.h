@@ -17,7 +17,10 @@ namespace tr
 // (at fs/4) -> FIRST NSDF local maximum >= 0.85 of the global max, scanning
 // lags small -> large (high -> low frequencies: the smallest period wins, so
 // chord subharmonics cannot be picked) -> parabolic sub-lag refinement -> f0
-// -> midi pitch class. The published pitch class changes only on a confirmed
+// -> midi pitch class. While locked with a confident reading, the lag search
+// is restricted to +/- 1 octave around the previous f0 (full range only when
+// unlocked, low confidence, or the restricted window finds nothing usable).
+// The published pitch class changes only on a confirmed
 // reading (3 consecutive identical measurements, or the same pc measured for
 // >= 150 ms); unstable input (chords) holds the previous lock - no degree
 // flutter. An octave guard additionally holds the previous note unless a
@@ -49,6 +52,14 @@ public:
 private:
     void runDetection() noexcept;
 
+    // NSDF core (float sums: plenty for pitch tracking) over lags [lo, hi];
+    // fills nsdf[] and returns the global maximum in that range
+    float computeNsdf (int lo, int hi) noexcept;
+
+    // MPM peak picker over lags [plo, phi]: first local maximum >= thresh wins,
+    // otherwise the global argmax of the scanned range (best effort)
+    void pickPeak (int plo, int phi, float thresh, int& peakLag, float& peakVal) noexcept;
+
     static constexpr int   kWindow         = 1024;  // analysis window at fs/4 (power of two)
     static constexpr int   kWindowMask     = kWindow - 1;
     static constexpr int   kDecimFactor    = 4;
@@ -75,8 +86,8 @@ private:
     // detection scratch (linear copy of the ring + NSDF sums), member arrays
     // so the audio thread never touches the stack hard nor allocates
     float  linBuf[kWindow]      = {};
-    double cumSq[kWindow + 1]   = {};   // prefix sums of squares (NSDF denominators)
-    double nsdf[kWindow]        = {};
+    float  cumSq[kWindow + 1]   = {};   // prefix sums of squares (NSDF denominators)
+    float  nsdf[kWindow]        = {};
 
     int   baseCount = 0;                // base samples since the last detection
 

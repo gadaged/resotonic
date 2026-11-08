@@ -12,17 +12,40 @@ namespace
     constexpr float decadeFreqs[10] = { 20.0f, 50.0f, 100.0f, 200.0f, 500.0f,
                                         1000.0f, 2000.0f, 5000.0f, 10000.0f, 20000.0f };
     const char* const decadeLabels[10] = { "20", "50", "100", "200", "500", "1k", "2k", "5k", "10k", "20k" };
+
+    // Node-drag parameter IDs per role (root / 3rd / 5th / 7th)
+    constexpr const char* nodeGainIds[tr::kMaxNotes]  = { tr::ids::gainRoot,  tr::ids::gainThird,  tr::ids::gainFifth,  tr::ids::gainSeventh };
+    constexpr const char* nodeFineIds[tr::kMaxNotes]  = { tr::ids::fineRoot,  tr::ids::fineThird,  tr::ids::fineFifth,  tr::ids::fineSeventh };
+    constexpr const char* nodeWidthIds[tr::kMaxNotes] = { tr::ids::widthRoot, tr::ids::widthThird, tr::ids::widthFifth, tr::ids::widthSeventh };
 }
 
 //==============================================================================
-SpectrumView::SpectrumView (tr::SpectrumFifo& fifo, tr::SnapshotPublisher& publisher)
-    : fifoRef (fifo), publisherRef (publisher)
+SpectrumView::SpectrumView (tr::SpectrumFifo& fifo, tr::SpectrumFifo& inputFifo,
+                            tr::SnapshotPublisher& publisher,
+                            juce::AudioProcessorValueTreeState& apvtsRef_,
+                            const std::atomic<float>* targetParamPtr)
+    : fifoRef (fifo), inputFifoRef (inputFifo), publisherRef (publisher),
+      apvtsRef (apvtsRef_), targetParam (targetParamPtr)
 {
-    juce::FloatVectorOperations::fill (fftBinDb, spectrumMinDb, fftSize / 2 + 1);
-    juce::FloatVectorOperations::fill (pixelDb, spectrumMinDb, maxPlotWidth);
+    for (auto* chain : { &output, &inputGhost })
+    {
+        juce::FloatVectorOperations::fill (chain->binDb, spectrumMinDb, fftSize / 2 + 1);
+        juce::FloatVectorOperations::fill (chain->pixelDb, spectrumMinDb, numPlotPoints);
+    }
+
+    for (int i = 0; i < tr::kMaxNotes; ++i)
+    {
+        gainParams[i]   = apvtsRef.getParameter (nodeGainIds[i]);
+        fineParams[i]   = apvtsRef.getParameter (nodeFineIds[i]);
+        widthParams[i]  = apvtsRef.getParameter (nodeWidthIds[i]);
+    }
+
+    colTotalDb.assign ((size_t) numPlotPoints, 0.0f);
+    for (auto& v : colRoleDb)
+        v.assign ((size_t) numPlotPoints, 0.0f);
 
     setOpaque (true);
-    setInterceptsMouseClicks (false, false);
+    setInterceptsMouseClicks (true, false);
 }
 
 SpectrumView::~SpectrumView()
@@ -41,11 +64,6 @@ void SpectrumView::visibilityChanged()
 void SpectrumView::resized()
 {
     plotRect = getLocalBounds().toFloat().reduced (1.0f);
-
-    const int numCols = juce::jmax (2, (int) plotRect.getWidth());
-    colTotalDb.assign ((size_t) numCols, 0.0f);
-    for (auto& v : colRoleDb)
-        v.assign ((size_t) numCols, 0.0f);
 
     bakeGridImage();
     lastCurveHash = 0;   // force curve rebuild
@@ -143,8 +161,16 @@ void SpectrumView::timerCallback()
         changed = true;
     }
 
-    if (processSpectrum())
+    if (processFifo (fifoRef, output))
+    {
+        buildSpectrumPaths (output, spectrumLinePath, &spectrumFillPath);
         changed = true;
+    }
+    if (processFifo (inputFifoRef, inputGhost))
+    {
+        buildSpectrumPaths (inputGhost, ghostLinePath, nullptr);
+        changed = true;
+    }
 
     if (changed)
         repaint();   // nothing moved -> keep the previous frame, skip the paint
@@ -179,88 +205,145 @@ float SpectrumView::yForCurveDb (float db) const noexcept
                         * (curveZeroY() - plotRect.getY()) / curveMaxDb;
 }
 
-bool SpectrumView::processSpectrum()
+// pixel->bin mapping: each plot point covers [f0, f1) on the log axis; the
+// table caches the fractional FFT-bin edges so the per-frame loop only does
+// the interpolation / peak-hold math (no pow() per point per frame).
+void SpectrumView::rebuildPointTable (float binHz)
 {
-    if (! fifoRef.read (fftData, fftSize))
+    lastBinHz = binHz;
+    for (int i = 0; i < numPlotPoints; ++i)
+    {
+        const float fb0 = freqForPixelFrac ((float) i / (float) numPlotPoints) / binHz;
+        const float fb1 = freqForPixelFrac ((float) (i + 1) / (float) numPlotPoints) / binHz;
+        pointBin0[i] = fb0;
+        pointBinSpan[i] = fb1 - fb0;
+    }
+}
+
+bool SpectrumView::processFifo (tr::SpectrumFifo& fifo, FftChain& chain)
+{
+    if (! fifo.read (chain.fftData, fftSize))
         return false;  // not enough new audio yet — keep the previous frame
 
-    juce::FloatVectorOperations::clear (fftData + fftSize, fftSize);  // FFT scratch area
-    window.multiplyWithWindowingTable (fftData, (size_t) fftSize);
-    fft.performRealOnlyForwardTransform (fftData, true);
+    juce::FloatVectorOperations::clear (chain.fftData + fftSize, fftSize);  // FFT scratch area
+    window.multiplyWithWindowingTable (chain.fftData, (size_t) fftSize);
+    fft.performRealOnlyForwardTransform (chain.fftData, true);
 
     const double fs = snapshot.sampleRate > 0.0 ? snapshot.sampleRate : 44100.0;
     const float binHz = (float) (fs / (double) fftSize);
+    if (binHz != lastBinHz)
+        rebuildPointTable (binHz);
     const int lastBin = fftSize / 2;
 
-    // Raw FFT-bin magnitudes in dB: every plot pixel reads these directly, so
+    // Raw FFT-bin magnitudes in dB: every plot point reads these directly, so
     // the curve resolution is uniform across the log axis.
     for (int k = 1; k <= lastBin; ++k)
     {
         const float f = (float) k * binHz;
         if (f < minFreq || f > maxFreq)
         {
-            fftBinDb[k] = spectrumMinDb;
+            chain.binDb[k] = spectrumMinDb;
             continue;
         }
-        const float re = fftData[2 * k];
-        const float im = fftData[2 * k + 1];
-        fftBinDb[k] = juce::jlimit (spectrumMinDb, 0.0f,
+        const float re = chain.fftData[2 * k];
+        const float im = chain.fftData[2 * k + 1];
+        chain.binDb[k] = juce::jlimit (spectrumMinDb, 0.0f,
             20.0f * std::log10 (juce::jmax (std::sqrt (re * re + im * im), 1.0e-12f)
                                 * 2.0f / (float) fftSize) + spectrumNormDb);
     }
 
-    // Map each pixel through the log-frequency axis onto the FFT bins: below
-    // ~1 bin per pixel interpolate linearly in dB between the straddling bins,
-    // above that keep the peak of the bins the pixel covers. One EMA per
-    // pixel then smooths the trace in time.
-    const int numPixels = juce::jlimit (2, (int) maxPlotWidth, (int) plotRect.getWidth());
-    for (int px = 0; px < numPixels; ++px)
+    // Map each point through the cached log-frequency table onto the FFT bins:
+    // below ~1 bin per point interpolate linearly in dB between the straddling
+    // bins, above that keep the peak of the bins covered. One EMA per point
+    // then smooths the trace in time.
+    float maxDb = spectrumMinDb;
+    for (int i = 0; i < numPlotPoints; ++i)
     {
-        const float fb0 = freqForPixelFrac ((float) px / (float) numPixels) / binHz;
-        const float fb1 = freqForPixelFrac ((float) (px + 1) / (float) numPixels) / binHz;
-        const int b0 = (int) fb0;
-
+        const float fb0 = pointBin0[i];
         float db = spectrumMinDb;
-        if (fb1 - fb0 < 1.0f)   // interpolate between the straddling bins
+        if (pointBinSpan[i] < 1.0f)   // interpolate between the straddling bins
         {
-            const int i0 = juce::jlimit (1, lastBin, b0);
-            const int i1 = juce::jlimit (1, lastBin, b0 + 1);
-            db = fftBinDb[i0] + (fftBinDb[i1] - fftBinDb[i0]) * (fb0 - (float) b0);
+            const int i0 = juce::jlimit (1, lastBin, (int) fb0);
+            const int i1 = juce::jlimit (1, lastBin, i0 + 1);
+            db = chain.binDb[i0] + (chain.binDb[i1] - chain.binDb[i0]) * (fb0 - (float) i0);
         }
-        else                    // peak-hold over the bins covered by this pixel
+        else                          // peak-hold over the bins covered by this point
         {
-            for (int k = juce::jlimit (1, lastBin, b0);
-                 k <= juce::jlimit (1, lastBin, (int) std::ceil (fb1)); ++k)
-                db = juce::jmax (db, fftBinDb[k]);
+            const int kEnd = juce::jlimit (1, lastBin, (int) std::ceil (fb0 + pointBinSpan[i]));
+            for (int k = juce::jlimit (1, lastBin, (int) fb0); k <= kEnd; ++k)
+                db = juce::jmax (db, chain.binDb[k]);
         }
 
-        pixelDb[px] = pixelDb[px] * pixelSmoothPrev + db * pixelSmoothNew;
+        chain.pixelDb[i] = chain.pixelDb[i] * pixelSmoothPrev + db * pixelSmoothNew;
+        maxDb = juce::jmax (maxDb, chain.pixelDb[i]);
     }
+
+    chain.silent = maxDb < silenceGateDb;
+    return true;
+}
+
+// One sample per point, joined with single lineTo steps (2 px at the fixed
+// layout size): the curves stay smooth while the per-frame path cost drops by
+// half vs per-pixel sampling. The fill path is only built for the main
+// spectrum and only above the silence gate.
+void SpectrumView::buildSpectrumPaths (const FftChain& chain, juce::Path& linePath,
+                                       juce::Path* fillPath)
+{
+    linePath.clear();
+    if (fillPath != nullptr)
+        fillPath->clear();
+    if (plotRect.isEmpty())
+        return;
 
     const auto r = plotRect;
-    const float dx = r.getWidth() / (float) (numPixels - 1);
-    spectrumFillPath.clear();
-    spectrumLinePath.clear();
-    float prevY = yForSpectrumDb (pixelDb[0]);
-    spectrumFillPath.startNewSubPath (r.getX(), prevY);
-    spectrumLinePath.startNewSubPath (r.getX(), prevY);
-    for (int px = 1; px < numPixels; ++px)
+    const float dx = r.getWidth() / (float) (numPlotPoints - 1);
+    const bool buildFill = fillPath != nullptr && ! chain.silent;
+
+    float y = yForSpectrumDb (chain.pixelDb[0]);
+    linePath.startNewSubPath (r.getX(), y);
+    if (buildFill)
+        fillPath->startNewSubPath (r.getX(), y);
+
+    for (int i = 1; i < numPlotPoints; ++i)
     {
-        prevY = yForSpectrumDb (pixelDb[px]);
-        const float x = r.getX() + dx * (float) px;   // 1 px steps
-        spectrumFillPath.lineTo (x, prevY);
-        spectrumLinePath.lineTo (x, prevY);
+        y = yForSpectrumDb (chain.pixelDb[i]);
+        const float x = r.getX() + dx * (float) i;
+        linePath.lineTo (x, y);
+        if (buildFill)
+            fillPath->lineTo (x, y);
     }
-    spectrumFillPath.lineTo (r.getRight(), prevY);
-    spectrumFillPath.lineTo (r.getRight(), r.getBottom());
-    spectrumFillPath.lineTo (r.getX(), r.getBottom());
-    spectrumFillPath.closeSubPath();
-    return true;
+
+    if (buildFill)
+    {
+        fillPath->lineTo (r.getRight(), y);
+        fillPath->lineTo (r.getRight(), r.getBottom());
+        fillPath->lineTo (r.getX(), r.getBottom());
+        fillPath->closeSubPath();
+    }
+}
+
+// cos/sin per plot point, cached: rebuildCurves only re-evaluates the band
+// sums when the snapshot changes, the trig table only on fs changes.
+void SpectrumView::rebuildTrigCache (double fs)
+{
+    trigCache.assign ((size_t) (4 * numPlotPoints), 0.0);
+    trigFs = fs;
+    for (int col = 0; col < numPlotPoints; ++col)
+    {
+        const double f = (double) minFreq * std::pow (1000.0, ((double) col + 0.5) / (double) numPlotPoints);
+        const double w = juce::MathConstants<double>::twoPi * f / fs;
+        trigCache[(size_t) (4 * col)]     = std::cos (w);
+        trigCache[(size_t) (4 * col + 1)] = std::sin (w);
+        trigCache[(size_t) (4 * col + 2)] = std::cos (2.0 * w);
+        trigCache[(size_t) (4 * col + 3)] = std::sin (2.0 * w);
+    }
 }
 
 void SpectrumView::rebuildCurves()
 {
     const double fs = snapshot.sampleRate > 0.0 ? snapshot.sampleRate : 44100.0;
+    if (trigFs != fs || (int) trigCache.size() != 4 * numPlotPoints)
+        rebuildTrigCache (fs);
 
     struct BandCoeffs { float b0, b1, b2, a1, a2; int role; };
     BandCoeffs coeffs[tr::kMaxBands];
@@ -286,15 +369,12 @@ void SpectrumView::rebuildCurves()
             roleActive[band.role] = true;
     }
 
-    const int numCols = (int) colTotalDb.size();
-    for (int col = 0; col < numCols; ++col)
+    for (int col = 0; col < numPlotPoints; ++col)
     {
-        const double f = (double) minFreq * std::pow (1000.0, ((double) col + 0.5) / (double) numCols);
-        const double w = juce::MathConstants<double>::twoPi * f / fs;
-        const double c  = std::cos (w);
-        const double s  = std::sin (w);
-        const double c2 = std::cos (2.0 * w);
-        const double s2 = std::sin (2.0 * w);
+        const double c  = trigCache[(size_t) (4 * col)];
+        const double s  = trigCache[(size_t) (4 * col + 1)];
+        const double c2 = trigCache[(size_t) (4 * col + 2)];
+        const double s2 = trigCache[(size_t) (4 * col + 3)];
 
         float totalDb = 0.0f;
         float roleDb[tr::kMaxNotes] = {};
@@ -316,8 +396,6 @@ void SpectrumView::rebuildCurves()
             colRoleDb[role][(size_t) col] = roleDb[role];
     }
 
-    // One sample per pixel, joined with single lineTo steps: the curves stay
-    // smooth (no 2 px columns) while keeping the same RBJ math per pixel.
     auto buildSmooth = [this] (juce::Path& path, const std::vector<float>& vals)
     {
         path.clear();
@@ -333,8 +411,163 @@ void SpectrumView::rebuildCurves()
     for (int role = 0; role < tr::kMaxNotes; ++role)
         buildSmooth (roleCurvePath[role], colRoleDb[role]);
 
+    // Node positions: fundamental frequency + the curve height there, so the
+    // hover circles ride the response curve.
     for (int role = 0; role < tr::kMaxNotes; ++role)
-        noteMarkerX[role] = roleActive[role] ? xForFreq (snapshot.noteFreqs[role]) : 0.0f;
+    {
+        nodeX[role] = roleActive[role] ? xForFreq (snapshot.noteFreqs[role]) : 0.0f;
+        nodeY[role] = roleActive[role] ? yForCurveDb (dbAtX (nodeX[role])) : 0.0f;
+    }
+}
+
+//==============================================================================
+// Note nodes: visible while the mouse is over the plot and only in the Chord
+// target. Ghost circles sit at the slot fundamentals; hover/drag highlights
+// one at full role colour and 1.3x size.
+bool SpectrumView::nodesAllowed() const noexcept
+{
+    return targetParam == nullptr
+        || juce::roundToInt (targetParam->load (std::memory_order_relaxed)) == 0;
+}
+
+float SpectrumView::dbAtX (float x) const noexcept
+{
+    if (colTotalDb.empty() || plotRect.getWidth() <= 0.0f)
+        return 0.0f;
+    const float t = juce::jlimit (0.0f, 1.0f, (x - plotRect.getX()) / plotRect.getWidth());
+    const float idx = t * (float) (colTotalDb.size() - 1);
+    const int i0 = (int) idx;
+    const int i1 = juce::jmin ((int) colTotalDb.size() - 1, i0 + 1);
+    return colTotalDb[(size_t) i0]
+         + (colTotalDb[(size_t) i1] - colTotalDb[(size_t) i0]) * (idx - (float) i0);
+}
+
+int SpectrumView::nodeAt (juce::Point<float> pos) const noexcept
+{
+    const float r2 = nodeHitRadius * nodeHitRadius;
+    for (int i = 0; i < tr::kMaxNotes; ++i)
+    {
+        if (! roleActive[i] || snapshot.noteFreqs[i] <= 0.0f)
+            continue;
+        const float dx = pos.x - nodeX[i];
+        const float dy = pos.y - nodeY[i];
+        if (dx * dx + dy * dy <= r2)
+            return i;
+    }
+    return -1;
+}
+
+void SpectrumView::setHoveredNode (int index)
+{
+    if (index != hoveredNode)
+    {
+        hoveredNode = index;
+        repaint();
+    }
+}
+
+void SpectrumView::mouseEnter (const juce::MouseEvent& e)
+{
+    mouseOver = true;
+    setHoveredNode (nodesAllowed() ? nodeAt (e.position) : -1);
+    repaint();
+}
+
+void SpectrumView::mouseMove (const juce::MouseEvent& e)
+{
+    if (dragNode >= 0)
+        return;
+    setHoveredNode (nodesAllowed() ? nodeAt (e.position) : -1);
+}
+
+void SpectrumView::mouseExit (const juce::MouseEvent&)
+{
+    mouseOver = false;
+    setHoveredNode (-1);
+    repaint();
+}
+
+float SpectrumView::paramValue (juce::RangedAudioParameter* p) const
+{
+    return p == nullptr ? 0.0f : p->convertFrom0to1 (p->getValue());
+}
+
+float SpectrumView::clampParam (juce::RangedAudioParameter* p, float v) const
+{
+    if (p == nullptr)
+        return v;
+    const auto& range = p->getNormalisableRange();
+    return juce::jlimit (range.start, range.end, v);
+}
+
+void SpectrumView::setParamValue (juce::RangedAudioParameter* p, float v)
+{
+    if (p != nullptr)
+        p->setValueNotifyingHost (p->convertTo0to1 (v));
+}
+
+void SpectrumView::mouseDown (const juce::MouseEvent& e)
+{
+    if (! nodesAllowed())
+        return;
+    const int n = nodeAt (e.position);
+    if (n < 0)
+        return;
+    dragNode = n;
+    dragStartX = e.position.x;
+    dragStartY = e.position.y;
+    dragStartGainDb = paramValue (gainParams[n]);
+    dragStartFineCt = paramValue (fineParams[n]);
+    // Both axes change at once: gain (vertical) and fine (horizontal).
+    if (gainParams[n] != nullptr)
+        gainParams[n]->beginChangeGesture();
+    if (fineParams[n] != nullptr)
+        fineParams[n]->beginChangeGesture();
+    repaint();
+}
+
+void SpectrumView::mouseDrag (const juce::MouseEvent& e)
+{
+    if (dragNode < 0)
+        return;
+    // Vertical: gain in dB, 1:1 with the curve scale. Horizontal: fine detune.
+    const float dbPerPx = curveMaxDb / juce::jmax (1.0f, curveZeroY() - plotRect.getY());
+    const float gainDb = clampParam (gainParams[dragNode],
+                                     dragStartGainDb + (dragStartY - e.position.y) * dbPerPx);
+    const float fineCt = clampParam (fineParams[dragNode],
+                                     dragStartFineCt + (e.position.x - dragStartX) * fineCentsPerPx);
+    setParamValue (gainParams[dragNode], gainDb);
+    setParamValue (fineParams[dragNode], fineCt);
+}
+
+void SpectrumView::mouseUp (const juce::MouseEvent&)
+{
+    if (dragNode < 0)
+        return;
+    if (gainParams[dragNode] != nullptr)
+        gainParams[dragNode]->endChangeGesture();
+    if (fineParams[dragNode] != nullptr)
+        fineParams[dragNode]->endChangeGesture();
+    dragNode = -1;
+    repaint();
+}
+
+void SpectrumView::mouseWheelMove (const juce::MouseEvent& e,
+                                   const juce::MouseWheelDetails& wheel)
+{
+    if (! nodesAllowed())
+        return;
+    const int n = dragNode >= 0 ? dragNode : nodeAt (e.position);
+    if (n < 0 || widthParams[n] == nullptr)
+        return;
+
+    // Wheel over a node = spread (width multiplier), multiplicative steps.
+    auto* p = widthParams[n];
+    const auto& range = p->getNormalisableRange();
+    const float current = p->convertFrom0to1 (p->getValue());
+    const float factor = std::pow (1.2f, juce::jlimit (-1.0f, 1.0f, wheel.deltaY * 2.0f));
+    p->setValueNotifyingHost (p->convertTo0to1 (
+        juce::jlimit (range.start, range.end, current * factor)));
 }
 
 //==============================================================================
@@ -347,6 +580,10 @@ void SpectrumView::paint (juce::Graphics& g)
     if (plotRect.isEmpty())
         return;
 
+    // Raw input ghost trace, behind everything (subtle grey).
+    g.setColour (juce::Colour (0x409a9aa6));
+    g.strokePath (ghostLinePath, juce::PathStrokeType (1.0f));
+
     g.setColour (juce::Colour (0x33e8a33d));
     g.fillPath (spectrumFillPath);
     g.setColour (juce::Colour (0x66e8a33d));
@@ -358,9 +595,28 @@ void SpectrumView::paint (juce::Graphics& g)
             continue;
         g.setColour (juce::Colour (tr::kRoleColours[role]).withAlpha (0.9f));
         g.strokePath (roleCurvePath[role], juce::PathStrokeType (1.0f));
-        g.fillRect (noteMarkerX[role] - 0.5f, plotRect.getY(), 1.0f, 14.0f);
+        g.fillRect (nodeX[role] - 0.5f, plotRect.getY(), 1.0f, 14.0f);
     }
 
     g.setColour (juce::Colour (trgui::accent));
     g.strokePath (totalCurvePath, juce::PathStrokeType (2.0f));
+
+    // Hover note nodes (Chord target only): ghost circles on the slot
+    // fundamentals, the hovered/dragged one lit at full role colour, 1.3x.
+    if (mouseOver || dragNode >= 0)
+    {
+        for (int role = 0; role < tr::kMaxNotes; ++role)
+        {
+            if (! roleActive[role] || snapshot.noteFreqs[role] <= 0.0f)
+                continue;
+            const bool hot = role == hoveredNode || role == dragNode;
+            const float rad = nodeRadius * (hot ? 1.3f : 1.0f);
+            const auto col = juce::Colour (tr::kRoleColours[role]);
+            g.setColour (col.withAlpha (hot ? 1.0f : 0.35f));
+            g.fillEllipse (nodeX[role] - rad, nodeY[role] - rad, rad * 2.0f, rad * 2.0f);
+            g.setColour (col.withAlpha (hot ? 0.9f : 0.5f));
+            g.drawEllipse (nodeX[role] - rad - 1.0f, nodeY[role] - rad - 1.0f,
+                           rad * 2.0f + 2.0f, rad * 2.0f + 2.0f, 1.0f);
+        }
+    }
 }

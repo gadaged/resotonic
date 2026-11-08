@@ -361,6 +361,33 @@ void TonalLookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleButton& 
     const auto* animated = dynamic_cast<const LedPill*> (&button);
     const float t = animated != nullptr ? animated->getAnim() : (on ? 1.0f : 0.0f);
 
+    if (static_cast<int> (props.getWithDefault ("trRoleSelect", 0)) != 0)
+    {
+        // NOTES role selector (ROOT/3RD/5TH/7TH): pixel caption in the role
+        // colour; the selected button is filled with it and flips to a dark
+        // caption. Role colour comes in via the "trRoleColour" property.
+        const auto rr = r.reduced (2.0f);
+        const auto roleCol = juce::Colour (
+            (juce::uint32) (int) props.getWithDefault ("trRoleColour", (int) trgui::muted));
+        if (on)
+        {
+            g.setColour (roleCol.withMultipliedAlpha (dim));
+            g.fillRoundedRectangle (rr, 3.0f);
+            drawPixelTextCentred (g, rr, button.getButtonText(), 1.0f,
+                                  juce::Colour (trgui::background).withMultipliedAlpha (dim));
+        }
+        else
+        {
+            g.setColour (juce::Colour (trgui::inset).withMultipliedAlpha (dim));
+            g.fillRoundedRectangle (rr, 3.0f);
+            g.setColour (roleCol.withAlpha (0.55f).withMultipliedAlpha (dim));
+            g.drawRoundedRectangle (rr.reduced (0.5f), 3.0f, 1.0f);
+            drawPixelTextCentred (g, rr, button.getButtonText(), 1.0f,
+                                  roleCol.withAlpha (0.9f).withMultipliedAlpha (dim));
+        }
+        return;
+    }
+
     if (static_cast<int> (props.getWithDefault ("trPixelSwitch", 0)) != 0)
     {
         // Two-position LED switch: a pill with a runner plus pixel captions on

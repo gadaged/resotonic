@@ -61,8 +61,15 @@ void ToneFilterEngine::process (juce::AudioBuffer<float>& buffer)
         freqSm += aSm * (juce::jmin (freqT, freqMax) - freqSm);
         resSm  += aSm * (juce::jlimit (0.05f, 20.0f, qT) - resSm);
 
-        svf.setCutoffFrequency (freqSm);
-        svf.setResonance (resSm);
+        // the TPT coefficient update (tan/div inside juce) is expensive: run it
+        // every 32 samples. The 20 ms parameter smoothing makes the staircase
+        // inaudible (each step is ~3 % of the current parameter movement) and
+        // the block start always refreshes, so no stale coefficients.
+        if ((i & 31) == 0)
+        {
+            svf.setCutoffFrequency (freqSm);
+            svf.setResonance (resSm);
+        }
 
         const float bpGain = 1.0f / resSm;   // juce bandpass peaks at ~Q; scale to 0 dB
 

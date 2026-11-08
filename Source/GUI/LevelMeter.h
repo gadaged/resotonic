@@ -40,6 +40,10 @@ private:
     ChannelState channels[2];
     double clipUntil[2] = { 0.0, 0.0 };
     double lastUpdateTime = 0.0;
+    // Last state the repaint was issued for (0.1 dB resolution); initialised
+    // so the first update() always repaints.
+    int lastRepaint[4] = { -32768, -32768, -32768, -32768 };
+    bool lastClipLit[2] = { true, true };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LevelMeter)
 };

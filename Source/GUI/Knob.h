@@ -18,6 +18,10 @@ public:
     void attach (juce::AudioProcessorValueTreeState& state, const juce::String& paramID);
     void setTextSuffix (const juce::String& suffix);
 
+    // The wrapped slider is the hit component over most of the knob, so the
+    // tooltip lives on it (the caption row keeps no tooltip of its own).
+    void setTooltip (const juce::String& newTooltip) { slider.setTooltip (newTooltip); }
+
     // Compact layout: hides the value readout (M/L) and reserves a single
     // caption row (used where several knobs share one row of cells).
     void setCompactText (bool compact = true);
