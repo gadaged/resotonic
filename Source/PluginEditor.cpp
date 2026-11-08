@@ -13,17 +13,18 @@ namespace
     std::array<SectionLayout, 8> getSectionLayout()
     {
         return {{
-            // Row 1 (HARMONY/NOTES got wider: TARGET combo + note panel)
+            // Row 1 (v0.13: RESONATOR widened for the RESID knob, SQUASH takes
+            // the old OUTPUT column; OUTPUT moved down to row 2)
             { {  10, 318, 190, 182 }, "HARMONY"   },
             { { 208, 318, 272, 182 }, "NOTES"     },
-            { { 488, 318, 144, 182 }, "RESONATOR" },
-            { { 640, 318, 196, 182 }, "SQUASH"    },
-            { { 844, 318, 106, 182 }, "OUTPUT"    },
-            // Row 2 (v0.12: the SQUASH scope shrinks to about the row-1 section
-            // size; BITCRUSH takes the freed width - equal knobs with values)
+            { { 488, 318, 168, 182 }, "RESONATOR" },
+            { { 664, 318, 286, 182 }, "SQUASH"    },
+            // Row 2 (v0.13: OUTPUT sits right of the SQUASH scope; BITCRUSH
+            // slimmed to fit)
             { {  10, 508, 220, 124 }, "FILTER"    },
-            { { 240, 508, 510, 124 }, "BITCRUSH"  },
-            { { 760, 508, 190, 124 }, "SQUASH"    },
+            { { 240, 508, 400, 124 }, "BITCRUSH"  },
+            { { 650, 508, 160, 124 }, "SQUASH"    },
+            { { 820, 508, 130, 124 }, "OUTPUT"    },
         }};
     }
 
@@ -732,19 +733,21 @@ void TonalResonatorAudioProcessorEditor::resized()
         envBar.setBounds (envCell.withSizeKeepingCentre (cellW - 14, 8));
     }
 
-    // OUTPUT (row 1)
+    // OUTPUT (row 2, v0.13): moved down right of the SQUASH scope - MIX and
+    // OUTPUT side by side, the level meter on the right
     {
-        auto a = sections[4].bounds.reduced (6).withTrimmedTop (TonalLookAndFeel::sectionTitleHeight);
-        meter.setBounds (a.removeFromRight (30));
+        auto a = sections[7].bounds.reduced (6).withTrimmedTop (TonalLookAndFeel::sectionTitleHeight);
+        meter.setBounds (a.removeFromRight (24));
         a.removeFromRight (4);
-        mixKnob.setBounds (a.removeFromTop (a.getHeight() / 2));
-        outputKnob.setBounds (a);
+        const int cellW = a.getWidth() / 2;
+        mixKnob.setBounds    ({ a.getX(), a.getY(), cellW, a.getHeight() });
+        outputKnob.setBounds ({ a.getX() + cellW, a.getY(), cellW, a.getHeight() });
     }
 
     // FILTER (row 2): the "PRE-RES" pixel caption sits right of the type combo,
     // directly under the section title.
     {
-        auto a = sections[5].bounds.reduced (6).withTrimmedTop (TonalLookAndFeel::sectionTitleHeight);
+        auto a = sections[4].bounds.reduced (6).withTrimmedTop (TonalLookAndFeel::sectionTitleHeight);
         auto comboRow = a.removeFromTop (20);
         filterTypeBox.setBounds (comboRow.removeFromLeft (comboRow.getWidth() - 64));
         filterPreResLabel.setBounds (comboRow);
@@ -756,8 +759,8 @@ void TonalResonatorAudioProcessorEditor::resized()
     // BITCRUSH (row 2): compact knobs + PRE/POST on the left, the mini scope
     // fills the right side of the section.
     {
-        auto a = sections[6].bounds.reduced (6).withTrimmedTop (TonalLookAndFeel::sectionTitleHeight);
-        crushScopeView.setBounds (a.removeFromRight (200));
+        auto a = sections[5].bounds.reduced (6).withTrimmedTop (TonalLookAndFeel::sectionTitleHeight);
+        crushScopeView.setBounds (a.removeFromRight (180));
         a.removeFromRight (6);
         auto knobRow = a.removeFromTop (74);
         a.removeFromTop (2);
@@ -770,9 +773,9 @@ void TonalResonatorAudioProcessorEditor::resized()
     }
 
     // SQUASH scope (row 2)
-    transferView.setBounds (sections[7].bounds.reduced (6).withTrimmedTop (TonalLookAndFeel::sectionTitleHeight));
+    transferView.setBounds (sections[6].bounds.reduced (6).withTrimmedTop (TonalLookAndFeel::sectionTitleHeight));
 
     // Header LED toggles, right-aligned inside the section title rows.
     squashOnButton.setBounds ({ sections[3].bounds.getRight() - 38, sections[3].bounds.getY() + 1, 34, 14 });
-    crushOnButton.setBounds  ({ sections[6].bounds.getRight() - 38, sections[6].bounds.getY() + 1, 34, 14 });
+    crushOnButton.setBounds  ({ sections[5].bounds.getRight() - 38, sections[5].bounds.getY() + 1, 34, 14 });
 }

@@ -22,6 +22,18 @@ public:
     // tooltip lives on it (the caption row keeps no tooltip of its own).
     void setTooltip (const juce::String& newTooltip) { slider.setTooltip (newTooltip); }
 
+    // v0.13: right-click opens the host's parameter context menu (FL Studio:
+    // create automation clip / edit events) for the attached parameter
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (! e.mods.isRightButtonDown() || parameter == nullptr)
+            return;
+        if (auto* editor = findParentComponentOfClass<juce::AudioProcessorEditor>())
+            if (auto* host = editor->getHostContext())
+                if (auto menu = host->getContextMenuForParameter (parameter))
+                    menu->showNativeMenu (e.getScreenPosition());
+    }
+
     // Compact layout: hides the value readout (M/L) and reserves a single
     // caption row (used where several knobs share one row of cells).
     void setCompactText (bool compact = true);
@@ -45,6 +57,7 @@ private:
     juce::Label valueLabel;   // M/L only: live value text (regular font)
     juce::String captionText;
     juce::String suffix;
+    juce::AudioProcessorParameter* parameter = nullptr;   // host context menu (v0.13)
     Size size;
     bool compactText = false;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;

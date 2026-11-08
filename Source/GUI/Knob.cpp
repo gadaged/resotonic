@@ -11,6 +11,7 @@ Knob::Knob (const juce::String& labelText, Size knobSize)
     // the drag mapping of the rotary slider.
     slider.setRotaryParameters (trgui::kKnobStart, trgui::kKnobEnd, true);
     addAndMakeVisible (slider);
+    slider.addMouseListener (this, false);   // right-click: host parameter menu
     slider.addListener (this);
 
     captionText = labelText;
@@ -40,6 +41,7 @@ int Knob::diameterFor (Size s) noexcept
 void Knob::attach (juce::AudioProcessorValueTreeState& state, const juce::String& paramID)
 {
     attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (state, paramID, slider);
+    parameter = state.getParameter (paramID);   // v0.13: host context menu
     updateValueText();
 }
 
