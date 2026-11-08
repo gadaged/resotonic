@@ -61,6 +61,7 @@ TonalResonatorAudioProcessor::TonalResonatorAudioProcessor()
     rootParam       = apvts.getRawParameterValue (tr::ids::root);
     octaveParam     = apvts.getRawParameterValue (tr::ids::octave);
     scaleParam      = apvts.getRawParameterValue (tr::ids::scale);
+    residualParam   = apvts.getRawParameterValue (tr::ids::residual);
     chordParam      = apvts.getRawParameterValue (tr::ids::chord);
     followParam     = apvts.getRawParameterValue (tr::ids::follow);
     targetParam     = apvts.getRawParameterValue (tr::ids::target);
@@ -303,7 +304,8 @@ void TonalResonatorAudioProcessor::processBlock (juce::AudioBuffer<float>& buffe
         // transient fallback remains.
         const int sqPc = pitchFollow.getPitchClass();
         if (sqPc >= 0 && sqPc != lastSquashPc && pitchRetrigCooldown <= 0
-            && pitchFollow.getConfidence() >= kSquashRetrigConf)
+            && pitchFollow.getConfidence() >= kSquashRetrigConf
+            && pitchFollow.getChangeIsClean())
         {
             if (syncIdx == 2)
                 pitchChanged = true;
@@ -325,6 +327,7 @@ void TonalResonatorAudioProcessor::processBlock (juce::AudioBuffer<float>& buffe
     cs.overtonesDb  = overtonesParam->load();
     cs.rolloffDbOct = rolloffParam->load();
     cs.widthSt      = widthParam->load();
+    cs.residual     = residualParam->load() / 100.0f;
 
     const double baseMidi = 12.0 * (octave + 1) + rootPc;   // e.g. C3 -> MIDI 48
     const double fineRootFactor = std::pow (2.0, fineCents[0] / 1200.0);

@@ -51,6 +51,9 @@ void ResonatorEngine::process (juce::AudioBuffer<float>& buffer, const ControlSn
         return;
 
     const float nyquistLimit = (float) currentSampleRate * kNyquistGate;
+    // v0.12 residual: 1 = off; 0 = everything the chain passes at unity is
+    // muted and only the resonant excess (boost minus unity) remains
+    const float residual = juce::jlimit (0.0f, 1.0f, cs.residual);
 
     // slot layout (clamped defensively: the snapshot comes from the processor,
     // but the engine must stay safe for any input)
@@ -246,13 +249,17 @@ void ResonatorEngine::process (juce::AudioBuffer<float>& buffer, const ControlSn
         {
             for (int ch = 0; ch < numChannels; ++ch)
             {
-                float x = channelData[ch][i];
+                const float xin = channelData[ch][i];
                 chainIn2[ch] = chainIn1[ch];
-                chainIn1[ch] = x;
+                chainIn1[ch] = xin;
                 auto& chain = bands[ch];
+                float x = xin;
                 for (int a = 0; a < activeCount; ++a)
                     x = chain[activeIdx[a]].process (x);
-                channelData[ch][i] = x;
+                // residual duck: peaking filters only shape their band regions,
+                // so (chain_out - chain_in) is the resonant excess and
+                // chain_in is the un-shaped remainder: out = excess + r * rest
+                channelData[ch][i] = x + (residual - 1.0f) * xin;
             }
         }
 

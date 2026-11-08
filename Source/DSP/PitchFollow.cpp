@@ -38,10 +38,13 @@ void PitchFollowEngine::reset() noexcept
     candidatePc = -1;
     candidateHits = 0;
     candidateSec = 0.0;
+    candidateF0 = 0.0;
     pcHoldSec = 0.0;
     silenceSec = 0.0;
     activeF0 = 0.0;
     activeConf = 0.0;
+    lockSinceSec = 0.0;
+    cleanChange = true;
 }
 
 void PitchFollowEngine::process (const float* mono, int numSamples) noexcept
@@ -250,6 +253,8 @@ void PitchFollowEngine::runDetection() noexcept
     // --- pin (v0.9): a freshly changed pitch class cannot change again for
     // >= 300 ms, so an ambiguous reading can never flip the note straight back
     const double measureSec = (double) kDetectInterval / fs;
+    if (activePc >= 0)
+        lockSinceSec += measureSec;   // v0.12: age of the current lock, read on the next confirmed change
     if (pcHoldSec > 0.0)
     {
         pcHoldSec = juce::jmax (0.0, pcHoldSec - measureSec);
@@ -274,21 +279,30 @@ void PitchFollowEngine::runDetection() noexcept
     }
     else
     {
-        if (pc == candidatePc)
+        if (pc != candidatePc
+            || (std::abs (1200.0 * std::log2 (f0 / candidateF0)) > kCandidateSlideCents))
         {
-            ++candidateHits;
-            candidateSec += measureSec;
-        }
-        else
-        {
+            // v0.12: a sliding candidate (two pitches inside one analysis
+            // window) restarts instead of confirming - its f0 drifts through
+            // the transition, a real note change is stable from the start
             candidatePc = pc;
             candidateHits = 1;
             candidateSec = measureSec;
+            candidateF0 = f0;
+        }
+        else
+        {
+            ++candidateHits;
+            candidateSec += measureSec;
         }
 
         if (candidateHits >= (octaveCandidate ? kOctaveConfirmHits : 3)
             || (! octaveCandidate && candidateSec >= kCandidateHoldSec))
         {
+            // v0.12: the change is "clean" when it comes off a stable lock (or
+            // the very first lock) - a flip chain never re-marks clean until a
+            // real hold happens, which is what the Note-mode retrig consumes
+            cleanChange = activePc < 0 || lockSinceSec >= kCleanChangeSec;
             activePc = candidatePc;
             activeF0 = f0;
             activeConf = peakVal;
@@ -296,6 +310,7 @@ void PitchFollowEngine::runDetection() noexcept
             candidateHits = 0;
             candidateSec = 0.0;
             pcHoldSec = kPcHoldSec;
+            lockSinceSec = 0.0;
         }
     }
 }

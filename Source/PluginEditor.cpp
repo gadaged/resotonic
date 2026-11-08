@@ -19,11 +19,11 @@ namespace
             { { 488, 318, 144, 182 }, "RESONATOR" },
             { { 640, 318, 196, 182 }, "SQUASH"    },
             { { 844, 318, 106, 182 }, "OUTPUT"    },
-            // Row 2 (v0.10: BITCRUSH slimmed down, the freed width goes to the
-            // SQUASH scope; the crush scope lives inside the BITCRUSH section)
+            // Row 2 (v0.12: the SQUASH scope shrinks to about the row-1 section
+            // size; BITCRUSH takes the freed width - equal knobs with values)
             { {  10, 508, 220, 124 }, "FILTER"    },
-            { { 240, 508, 320, 124 }, "BITCRUSH"  },
-            { { 570, 508, 380, 124 }, "SQUASH"    },
+            { { 240, 508, 510, 124 }, "BITCRUSH"  },
+            { { 760, 508, 190, 124 }, "SQUASH"    },
         }};
     }
 
@@ -206,7 +206,10 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
     harmonicsKnob.attach (processorRef.apvts, tr::ids::harmonics);
     canvas.addAndMakeVisible (rolloffKnob);
     rolloffKnob.attach (processorRef.apvts, tr::ids::rolloff);
-    rolloffKnob.setTextSuffix (" dB/oct");
+    rolloffKnob.setTextSuffix (" dB");      // "dB/oct" would not fit the narrow RESONATOR cell
+    canvas.addAndMakeVisible (residualKnob);
+    residualKnob.attach (processorRef.apvts, tr::ids::residual);
+    residualKnob.setTextSuffix (" %");
 
     allOctButton.setButtonText ("ALL OCT");
     allOctButton.getProperties().set ("trLed", 1);
@@ -274,11 +277,9 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
     canvas.addAndMakeVisible (crushMixKnob);
     crushMixKnob.attach (processorRef.apvts, tr::ids::crushMix);
     crushMixKnob.setTextSuffix ("%");
+    // v0.12: value readouts are shown again - the wider cells fit "48000 Hz"
     for (auto* knob : { &crushBitsKnob, &crushRateKnob, &crushMixKnob })
-    {
         knob->setPixelKnob();
-        knob->setCompactText();
-    }
 
     crushPosButton.setButtonText ({});   // PRE/POST captions are drawn by the LnF
     crushPosButton.getProperties().set ("trPixelSwitch", 1);
@@ -509,6 +510,7 @@ void TonalResonatorAudioProcessorEditor::setTooltips()
     presetBox.setTooltip ("Factory preset");
     themeToggle.setTooltip ("Theme: dark / light");
     accentSwatch.setTooltip ("Accent colour: pick from menu");
+    residualKnob.setTooltip ("Residual: level of the signal that does not resonate (100% = off)");
 
     keyBox.setTooltip ("Key: root note of the scale");
     targetBox.setTooltip ("Target: Chord = four chord slots; Scale / Chromatic = notes built from the scale");
@@ -680,18 +682,25 @@ void TonalResonatorAudioProcessorEditor::resized()
         }
     }
 
-    // RESONATOR (row 1): 2x2 knobs + the global ALL OCT LED below
+    // RESONATOR (row 1): 2+3 knob grid + the global ALL OCT LED below
     {
         auto a = sections[2].bounds.reduced (6).withTrimmedTop (TonalLookAndFeel::sectionTitleHeight);
         auto switchArea = a.removeFromBottom (14);   // one 14 px LED row
         a.removeFromBottom (2);
 
-        const int cellW = a.getWidth() / 2;
-        const int cellH = a.getHeight() / 2;
-        overtonesKnob.setBounds ({ a.getX(), a.getY(), cellW, cellH });
-        widthStKnob.setBounds   ({ a.getX() + cellW, a.getY(), cellW, cellH });
-        harmonicsKnob.setBounds ({ a.getX(), a.getY() + cellH, cellW, cellH });
-        rolloffKnob.setBounds   ({ a.getX() + cellW, a.getY() + cellH, cellW, cellH });
+        const int cellH  = a.getHeight() / 2;
+        const int cellW2 = a.getWidth() / 2;
+        overtonesKnob.setBounds ({ a.getX(), a.getY(), cellW2, cellH });
+        widthStKnob.setBounds   ({ a.getX() + cellW2, a.getY(), cellW2, cellH });
+
+        // v0.12: the bottom row holds three narrow cells (HARM/ROLL/RESID);
+        // their 44 px dial is width-limited, the pixel caption font is 6 px
+        // per glyph so the shortened captions fit
+        const int row2Y  = a.getY() + cellH;
+        const int cellW3 = a.getWidth() / 3;
+        harmonicsKnob.setBounds ({ a.getX(),              row2Y, cellW3, cellH });
+        rolloffKnob.setBounds   ({ a.getX() + cellW3,     row2Y, cellW3, cellH });
+        residualKnob.setBounds  ({ a.getX() + 2 * cellW3, row2Y, a.getWidth() - 2 * cellW3, cellH });
 
         // Caption + gap + pill widths (pixel font: 6 px per glyph minus 1).
         allOctButton.setBounds (switchArea.removeFromRight (41 + 4 + 34));
@@ -748,7 +757,7 @@ void TonalResonatorAudioProcessorEditor::resized()
     // fills the right side of the section.
     {
         auto a = sections[6].bounds.reduced (6).withTrimmedTop (TonalLookAndFeel::sectionTitleHeight);
-        crushScopeView.setBounds (a.removeFromRight (170));
+        crushScopeView.setBounds (a.removeFromRight (200));
         a.removeFromRight (6);
         auto knobRow = a.removeFromTop (74);
         a.removeFromTop (2);

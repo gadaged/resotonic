@@ -65,6 +65,12 @@ public:
             ? (int) std::lround (69.0 + 12.0 * std::log2 (activeF0 / 440.0)) : -1;
     }
 
+    // v0.12: true when the current pc was reached from a stable lock (the
+    // previous pc held >= kCleanChangeSec) or on the first lock; false when it
+    // is part of a rapid flip chain (held chords). The Note-mode retrig
+    // consumes this so ambiguity cannot machine-gun the envelope.
+    bool getChangeIsClean() const noexcept { return cleanChange; }
+
     bool isActive() const noexcept { return activePc >= 0; }
 
 private:
@@ -86,6 +92,8 @@ private:
     static constexpr float kPeakThreshold  = 0.85f; // MPM: first peak >= 0.85 * global max wins
     static constexpr double kOctaveCents   = 30.0;  // "one octave away" tolerance
     static constexpr int   kOctaveConfirmHits = 5;  // consecutive readings an octave jump needs
+    static constexpr double kCleanChangeSec = 0.4;  // a change is "clean" when the previous pc held this long
+    static constexpr double kCandidateSlideCents = 25.0; // a sliding candidate (transition mixture) never confirms
     static constexpr double kCandidateHoldSec = 0.150; // slow-path confirmation time
     static constexpr double kPcHoldSec     = 0.300; // a changed pc is pinned for at least this long
     static constexpr float kSilenceRms     = 0.002f;
@@ -118,6 +126,9 @@ private:
     double silenceSec    = 0.0;         // consecutive silence duration
     double activeF0      = 0.0;         // f0 of the last consistent measurement (octave guard)
     double activeConf    = 0.0;         // its NSDF confidence
+    double lockSinceSec  = 0.0;         // how long the current pc has been locked (v0.12)
+    bool   cleanChange   = true;        // last confirmed change came off a stable lock (v0.12)
+    double candidateF0   = 0.0;         // f0 anchor of the candidate run (slide detection, v0.12)
 };
 
 //==============================================================================

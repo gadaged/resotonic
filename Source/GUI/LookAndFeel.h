@@ -48,18 +48,18 @@ namespace trgui
     inline constexpr int kNumAccents = 12;
     inline constexpr AccentDef kAccents[kNumAccents] =
     {
-        { "Orange",          0xffe8a33d, 0xffb06e14 },
-        { "Red",             0xffe05656, 0xffc04040 },
-        { "Saturated Red",   0xffe01818, 0xffb01212 },
-        { "Yellow",          0xfff0d060, 0xff9a7d10 },
-        { "Green",           0xff7bc47f, 0xff3e9245 },
-        { "Saturated Green", 0xff20c020, 0xff149014 },
-        { "Cyan",            0xff5ac8d8, 0xff1e8fa3 },
-        { "Blue",            0xff5a9ee6, 0xff2e6fc0 },
-        { "Violet",          0xffb678e0, 0xff8a48c2 },
-        { "Magenta",         0xffd14ee0, 0xffa635b0 },
-        { "Pink",            0xfff08ac0, 0xffc24e8c },
-        { "White",           0xffe6e6ee, 0xff4a4a56 },
+        { "Orange",      0xffe8a33d, 0xffb06e14 },
+        { "Red",         0xffe05656, 0xffc04040 },
+        { "Dark Red",    0xffe01818, 0xffb01212 },
+        { "Yellow",      0xfff0d060, 0xff9a7d10 },
+        { "Green",       0xff7bc47f, 0xff3e9245 },
+        { "Dark Green",  0xff20c020, 0xff149014 },
+        { "Cyan",        0xff5ac8d8, 0xff1e8fa3 },
+        { "Blue",        0xff5a9ee6, 0xff2e6fc0 },
+        { "Violet",      0xffb678e0, 0xff8a48c2 },
+        { "Magenta",     0xffd14ee0, 0xffa635b0 },
+        { "Pink",        0xfff08ac0, 0xffc24e8c },
+        { "White",       0xffe6e6ee, 0xff4a4a56 },
     };
 
     // v0.11 grew the table 9 -> 12 by insertion only (user feedback: richer
@@ -71,6 +71,10 @@ namespace trgui
     // Accent index by persisted name, -1 if unknown.
     inline int accentIndexFromName (const juce::String& name)
     {
+        // v0.11 names kept as aliases: a state saved before the v0.12 rename
+        // still resolves to the same colour instead of falling back to Orange
+        if (name.equalsIgnoreCase ("Saturated Red"))   return 2;
+        if (name.equalsIgnoreCase ("Saturated Green")) return 5;
         for (int i = 0; i < kNumAccents; ++i)
             if (name.equalsIgnoreCase (kAccents[i].name))
                 return i;

@@ -284,11 +284,13 @@ private:
     LedPill allOctNoteButtons[4];   // per-role "AO" LED under each GAIN knob
     juce::Label notesHintLabel;     // non-chord targets: columns dim, global gain = ROOT
 
-    // RESONATOR (2x2 knobs + the global ALL OCT LED below)
+    // RESONATOR (2+3 knob grid + the global ALL OCT LED below; bottom-row
+    // captions are shortened to fit the three narrow cells)
     Knob overtonesKnob { "OVERTONES", Knob::Size::M };
     Knob widthStKnob   { "WIDTH",     Knob::Size::M };
-    Knob harmonicsKnob { "HARMONICS", Knob::Size::M };
-    Knob rolloffKnob   { "ROLLOFF",   Knob::Size::M };
+    Knob harmonicsKnob { "HARM",      Knob::Size::M };
+    Knob rolloffKnob   { "ROLL",      Knob::Size::M };
+    Knob residualKnob  { "RESID",     Knob::Size::M };
     LedPill allOctButton;   // LED toggle with slide animation
 
     // SQUASH (4x2 knob grid: 7 knobs, envelope bar in the last cell)

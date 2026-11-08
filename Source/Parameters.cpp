@@ -116,7 +116,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     NormalisableRange<float> crushRateRange (500.0f, 48000.0f, 1.0f);
     crushRateRange.setSkewForCentre (4000.0f);
     addFloat (ids::crushRate, "Crush Rate", crushRateRange, 48000.0f, FloatAttrs().withLabel (" Hz"));
-    addFloat (ids::crushMix,  "Crush Mix",  NormalisableRange<float> (0.0f, 100.0f, 1.0f), 0.0f, FloatAttrs().withLabel (" %"));
+    addFloat (ids::crushMix,  "Crush Mix",  NormalisableRange<float> (0.0f, 100.0f, 1.0f), 100.0f, FloatAttrs().withLabel (" %"));
     layout.add (std::make_unique<AudioParameterChoice> (
         ParameterID { ids::crushPos, 1 }, "Crush Position", StringArray { "Pre", "Post" }, 0));
 
@@ -143,10 +143,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         ParameterID { ids::allOctSeventh, 1 }, "7th All Oct", false));
     layout.add (std::make_unique<AudioParameterBool> (
         ParameterID { ids::squashOn, 1 }, "Squash On", true));
-    // v0.9: default false - with crushMix 0 the stage is transparent anyway,
-    // but an enabled switch that does nothing audibly reads as a bug
+    // v0.12: default true with mix 100 % - bits 16 / rate nyquist keep the
+    // stage transparent, but it is engaged out of the box
     layout.add (std::make_unique<AudioParameterBool> (
-        ParameterID { ids::crushOn, 1 }, "Crush On", false));
+        ParameterID { ids::crushOn, 1 }, "Crush On", true));
 
     // v0.8 additions live at the end of the list: existing parameter indices
     // (and the saved-state / preset formats) must never shift
@@ -157,6 +157,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     // chord template (follow mode still harmonises diatonically)
     layout.add (std::make_unique<AudioParameterChoice> (
         ParameterID { ids::target, 1 }, "Target", StringArray { "Chord", "Scale", "Chromatic" }, 0));
+
+    // v0.12, appended last (parameter indices never shift): level of whatever
+    // the resonator chain passes at unity - everything the band gains do not
+    // lift. 100 % = off; 0 % = only the resonant excess remains
+    addFloat (ids::residual, "Residual", NormalisableRange<float> (0.0f, 100.0f, 1.0f), 100.0f,
+              FloatAttrs().withLabel (" %"));
 
     return layout;
 }

@@ -33,7 +33,7 @@
   <PARAM id="release" value="150"/>
   <PARAM id="crushBits" value="16"/>
   <PARAM id="crushRate" value="48000"/>
-  <PARAM id="crushMix" value="0"/>
+  <PARAM id="crushMix" value="100"/>
   <PARAM id="crushPos" value="0"/>
   <PARAM id="filterType" value="0"/>
   <PARAM id="filterFreq" value="20000"/>
@@ -44,6 +44,7 @@
   <PARAM id="allOctFifth" value="0"/>
   <PARAM id="allOctSeventh" value="0"/>
   <PARAM id="squashOn" value="1"/>
-  <PARAM id="crushOn" value="0"/>
+  <PARAM id="crushOn" value="1"/>
   <PARAM id="target" value="0"/>
+  <PARAM id="residual" value="100"/>
 </PARAMS>

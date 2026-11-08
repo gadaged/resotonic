@@ -159,6 +159,7 @@ namespace ids
     constexpr const char* allOctSeventh = "allOctSeventh";
     constexpr const char* squashOn   = "squashOn";
     constexpr const char* crushOn    = "crushOn";
+    constexpr const char* residual   = "residual";
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
@@ -226,6 +227,7 @@ struct ControlSnapshot
     float overtonesDb               = 0.0f;
     float rolloffDbOct              = 0.0f;
     float widthSt                   = 1.0f;
+    float residual                  = 1.0f;   // 0..1 linear, 1 = off (v0.12)
     int   numHarmonics              = 6;
 };
 

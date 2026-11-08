@@ -59,6 +59,7 @@ private:
     std::atomic<float>* rootParam       = nullptr;
     std::atomic<float>* octaveParam     = nullptr;
     std::atomic<float>* scaleParam      = nullptr;
+    std::atomic<float>* residualParam   = nullptr;
     std::atomic<float>* chordParam      = nullptr;
     std::atomic<float>* followParam     = nullptr;
     std::atomic<float>* targetParam     = nullptr;

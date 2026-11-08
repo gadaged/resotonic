@@ -46,4 +46,5 @@
   <PARAM id="squashOn" value="1"/>
   <PARAM id="crushOn" value="0"/>
   <PARAM id="target" value="0"/>
+  <PARAM id="residual" value="100"/>
 </PARAMS>

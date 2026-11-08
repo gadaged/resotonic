@@ -33,6 +33,11 @@
 // base follows the detected octave, clamped to +/-1 octave). Octave leaps
 // now track after 5 consecutive confirmations - the v0.9 2x-confidence bar
 // made them untrackable (case O exercises the quiet exact octave).
+// v0.12: the residual duck (case S: out = chain_out + (r - 1) * chain_in -
+// whatever the peaking chain passes at unity is scaled by r, the resonant
+// excess stays) and the clean-change retrig rule (case T: a confirmed pc
+// change only fires the Note retrig when the previous lock held >= 0.4 s, so
+// held chords cannot machine-gun the envelope).
 // Built standalone with cl + JUCE sources; NOT part of the plugin CMake.
 
 #include <cmath>
@@ -181,7 +186,7 @@ int main()
     const auto input1s = makeSine (48000);
     const auto input2s = makeSine (96000);
 
-    std::printf ("Resotonic v0.11 offline sine test (fs=%.0f, block=%d, sine %.0f Hz amp %.2f)\n",
+    std::printf ("Resotonic v0.12 offline sine test (fs=%.0f, block=%d, sine %.0f Hz amp %.2f)\n",
                  kFs, kBlock, kSineHz, kAmp);
 
     // --- case A: bypass transparency (drive 0, squash 0 -> w == 0) ---
@@ -633,10 +638,10 @@ int main()
         TonalResonatorAudioProcessor proc;
         proc.prepareToPlay (kFs, kBlock);
 
-        // v0.9 contract: 47 parameters - target appended at the end, diatonic
-        // removed, all other v0.7 ids unchanged
-        report ("parameter count == 47 (v0.9)",
-                proc.getParameters().size() == 47,
+        // contract: parameters only ever append at the end - v0.9 target,
+        // v0.12 residual; all earlier ids keep their indices
+        report ("parameter count == 48 (v0.12)",
+                proc.getParameters().size() == 48,
                 "count=" + std::to_string (proc.getParameters().size()));
         report ("ids: invert + diatonic gone, target present",
                 proc.apvts.getParameter ("invert") == nullptr
@@ -1425,6 +1430,167 @@ int main()
             identical = identical && frame.input[i] == frame.crushed[i];
         report ("crush off: crushed == input (bit-exact)", identical,
                 got2 ? "compared 160 samples" : "no frame published");
+    }
+
+    // --- case S: residual gate (v0.12). The resonator is a serial peaking
+    // chain: out = chain_out + (r - 1) * chain_in scales whatever the chain
+    // passes at unity by r while the resonant excess stays. White noise into
+    // a C-minor layout (+18 dB fundamentals): r = 100 % keeps the normal
+    // chain level, r = 0 % drops the broad-band remainder far below it and
+    // the fundamentals stay periodic. ---
+    {
+        std::printf ("\nCase S: residual gate (white noise + chord, r = 100 vs 0)\n");
+        ControlSnapshot cs;
+        cs.numSlots = 3;
+        cs.numHarmonics = 2;
+        cs.overtonesDb = 0.0f;
+        cs.rolloffDbOct = 0.0f;
+        cs.widthSt = 0.5f;
+        cs.residual = 1.0f;
+        const double baseMidi = 12.0 * (3 + 1) + 0;   // C3
+        const int semis[3] = { 0, 3, 7 };             // C minor
+        for (int nn = 0; nn < 3; ++nn)
+        {
+            cs.slotFreqs[nn] = (float) midiToFreq (baseMidi + semis[nn]);
+            cs.slotGainsDb[nn] = 18.0f;
+            cs.slotWidthMults[nn] = 1.0f;
+        }
+        for (int nn = 3; nn < kMaxSlots; ++nn)
+            cs.slotFreqs[nn] = 0.0f;
+
+        const int n = 96000;
+        std::vector<float> noise ((size_t) n);
+        unsigned seed = 777u;
+        for (auto& v : noise)
+        {
+            seed = seed * 1664525u + 1013904223u;
+            v = 0.35f * ((float) (seed >> 8) / 8388608.0f - 1.0f);
+        }
+
+        ResonatorEngine engine;
+        engine.prepare (kFs);
+        const bool noPerNoteOct[tr::kMaxNotes] = {};
+        engine.setMode (/*globalAllOct=*/ false, noPerNoteOct);
+
+        auto runResidual = [&] (float r)
+        {
+            cs.residual = r;
+            juce::AudioBuffer<float> buf (1, kBlock);
+            std::vector<float> out ((size_t) n, 0.0f);
+            SnapshotPublisher pub;
+            int written = 0;
+            for (int start = 0; start < n; start += kBlock)
+            {
+                const int chunk = juce::jmin (kBlock, n - start);
+                for (int i = 0; i < chunk; ++i)
+                    buf.getWritePointer (0)[i] = noise[(size_t) (start + i)];
+                buf.clear (chunk, kBlock - chunk);
+                engine.process (buf, cs, pub);
+                std::copy_n (buf.getReadPointer (0), (size_t) chunk, out.data() + (size_t) written);
+                written += chunk;
+            }
+            return out;
+        };
+
+        const auto out100 = runResidual (1.0f);
+        const auto out0   = runResidual (0.0f);
+        const double rmsIn  = rmsOf (noise, 4800, n);
+        const double rms100 = rmsOf (out100, 4800, n);
+        const double rms0   = rmsOf (out0, 4800, n);
+        report ("residual 100%: chain level roughly preserved",
+                rms100 > 0.6 * rmsIn && rms100 < 2.5 * rmsIn,
+                "rms " + num (rms100, 4) + " vs in " + num (rmsIn, 4));
+        report ("residual 0%: broad-band remainder strongly ducked",
+                rms0 < 0.45 * rms100,
+                "rms " + num (rms0, 4) + " vs " + num (rms100, 4));
+        const int lagC3 = (int) std::lround (kFs / midiToFreq (baseMidi));
+        report ("residual 0%: C3 resonance still periodic",
+                periodicity (out0, 4800, n, lagC3) > 0.2,
+                "p=" + num (periodicity (out0, 4800, n, lagC3), 4));
+    }
+
+    // --- case T: the Note retrig fires on clean changes only (v0.12). A
+    // confirmed pc change is "clean" when the previous lock held >= 0.4 s (or
+    // it is the first lock); a chained flip never re-arms the envelope. ---
+    {
+        std::printf ("\nCase T: retrig fires on clean changes only\n");
+        PitchFollowEngine pf;
+        pf.prepare (kFs, kBlock);
+        juce::AudioBuffer<float> buf (1, kBlock);
+        long long absSample = 0;
+        auto feed = [&] (double hz, int numSamples)
+        {
+            for (int start = 0; start < numSamples; start += kBlock)
+            {
+                const int chunk = juce::jmin (kBlock, numSamples - start);
+                for (int i = 0; i < chunk; ++i)
+                    buf.getWritePointer (0)[i] = (float) (kAmp * std::sin (
+                        juce::MathConstants<double>::twoPi * hz * (double) (absSample + i) / kFs));
+                pf.process (buf.getReadPointer (0), chunk);
+                absSample += chunk;
+            }
+        };
+
+        feed (220.0, 48000);                       // 1 s: lock A3
+        feed (262.0, 9600);                        // C4, off the stable lock
+        report ("change off a stable lock is clean", pf.getChangeIsClean(),
+                "clean=" + std::to_string (pf.getChangeIsClean()));
+
+        feed (294.0, 31200);                       // chained flip 0.3-0.4 s later
+        report ("rapid chained flip is not clean", ! pf.getChangeIsClean(),
+                "clean=" + std::to_string (pf.getChangeIsClean()));
+
+        feed (330.0, 48000);                       // hold, then a real change
+        report ("change after a hold is clean again", pf.getChangeIsClean(),
+                "clean=" + std::to_string (pf.getChangeIsClean()));
+
+        // integration: a held chord (the case G2 mixture) retrigs at the onset
+        // only - detector flips, if any, never re-arm the envelope
+        TonalResonatorAudioProcessor proc;
+        proc.prepareToPlay (kFs, kBlock);
+        auto setParam = [&proc] (const char* id, float rawValue)
+        {
+            if (auto* p = proc.apvts.getParameter (id))
+                p->setValueNotifyingHost (p->getNormalisableRange().convertTo0to1 (rawValue));
+        };
+        setParam ("sync", 2.0f);
+        setParam ("drive", 6.0f);
+        setParam ("squash", 18.0f);
+        setParam ("shape", 1.0f);
+        setParam ("follow", 0.0f);
+
+        const double chordHz[3] = { 98.0, 147.0, 196.0 };
+        const double chordAmp[3] = { 0.15, 0.15, 0.6 };
+        juce::AudioBuffer<float> buf2 (2, kBlock);
+        buf2.clear();
+        juce::MidiBuffer midi;
+        int count = 0;
+        bool armed = true;
+        for (int start = 0; start < 144000; start += kBlock)
+        {
+            const int chunk = juce::jmin (kBlock, 144000 - start);
+            for (int i = 0; i < chunk; ++i)
+            {
+                const double t = (double) (start + i) / kFs;
+                float s = 0.0f;
+                for (int k = 0; k < 3; ++k)
+                    s += (float) (chordAmp[k] * std::sin (
+                        juce::MathConstants<double>::twoPi * chordHz[k] * t));
+                buf2.getWritePointer (0)[i] = s;
+                buf2.getWritePointer (1)[i] = s;
+            }
+            proc.processBlock (buf2, midi);
+            const float env = proc.getSquashMeters().env.load (std::memory_order_relaxed);
+            if (armed && env > 0.6f)
+            {
+                ++count;
+                armed = false;
+            }
+            else if (! armed && env < 0.3f)
+                armed = true;
+        }
+        report ("held chord: no retrig machine-gun (onset only, <= 2)",
+                count <= 2, "count=" + std::to_string (count));
     }
 
     std::printf ("\n%s (%d failure(s))\n", g_failures == 0 ? "ALL PASS" : "FAILURES PRESENT", g_failures);
