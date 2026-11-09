@@ -242,6 +242,11 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
     // Section title LED toggles (no "ON"/"OFF" text - the switch itself reads).
     squashOnButton.getProperties().set ("trLed", 1);
     canvas.addAndMakeVisible (squashOnButton);
+    squashTrigButton.setButtonText ({});   // PITCH/ATTACK captions are drawn by the LnF
+    squashTrigButton.getProperties().set ("trPixelSwitch", 1);
+    squashTrigButton.getProperties().set ("trSwitchCaptL", "PITCH");
+    squashTrigButton.getProperties().set ("trSwitchCaptR", "ATTACK");
+    canvas.addAndMakeVisible (squashTrigButton);
     crushOnButton.getProperties().set ("trLed", 1);
     canvas.addAndMakeVisible (crushOnButton);
 
@@ -306,6 +311,7 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
     for (int i = 0; i < 4; ++i)
         allOctNoteAttachments[i] = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processorRef.apvts, allOctNoteIds[i], allOctNoteButtons[i]);
     squashOnAttachment   = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>   (processorRef.apvts, tr::ids::squashOn,   squashOnButton);
+    squashTrigAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>   (processorRef.apvts, tr::ids::squashTrigPitch, squashTrigButton);
     crushOnAttachment    = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>   (processorRef.apvts, tr::ids::crushOn,    crushOnButton);
     crushPosAttachment   = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>   (processorRef.apvts, tr::ids::crushPos,   crushPosButton);
 
@@ -543,6 +549,7 @@ void TonalResonatorAudioProcessorEditor::setTooltips()
     attackKnob.setTooltip ("Attack: squash envelope attack time");
     releaseKnob.setTooltip ("Release: squash envelope release time");
     squashOnButton.setTooltip ("Squash on/off");
+    squashTrigButton.setTooltip ("Note trigger: Pitch = re-attack on note changes (legato); Attack = transients only (chords never pump)");
 
     mixKnob.setTooltip ("Mix: wet/dry blend");
     outputKnob.setTooltip ("Output: final level trim");
@@ -776,6 +783,7 @@ void TonalResonatorAudioProcessorEditor::resized()
     transferView.setBounds (sections[6].bounds.reduced (6).withTrimmedTop (TonalLookAndFeel::sectionTitleHeight));
 
     // Header LED toggles, right-aligned inside the section title rows.
+    squashTrigButton.setBounds ({ sections[3].bounds.getRight() - 170, sections[3].bounds.getY() + 1, 128, 14 });
     squashOnButton.setBounds ({ sections[3].bounds.getRight() - 38, sections[3].bounds.getY() + 1, 34, 14 });
     crushOnButton.setBounds  ({ sections[5].bounds.getRight() - 38, sections[5].bounds.getY() + 1, 34, 14 });
 }

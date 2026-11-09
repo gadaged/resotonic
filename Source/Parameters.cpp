@@ -164,6 +164,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     addFloat (ids::residual, "Residual", NormalisableRange<float> (0.0f, 100.0f, 1.0f), 100.0f,
               FloatAttrs().withLabel (" %"));
 
+    // v0.15, appended last: SQUASH Note trigger - on = Pitch (re-attack on
+    // confirmed note changes, for legato/mono material), off = Attack (only
+    // the transient fallback fires - held chords never pump)
+    layout.add (std::make_unique<AudioParameterBool> (
+        ParameterID { ids::squashTrigPitch, 1 }, "Squash Pitch Trig", false));
+
     return layout;
 }
 

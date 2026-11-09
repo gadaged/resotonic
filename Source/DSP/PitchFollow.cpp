@@ -287,16 +287,6 @@ void PitchFollowEngine::runDetection() noexcept
                 && ! isCommensurateLag (L, peakLag, kAmbigCents, fullHi))
                 ambig = juce::jmax (ambig, (float) (nsdf[L] / globalMax));
     ambigPublish = ambig;   // instant value of this reading
-    if (ambig >= 0.6f)
-    {
-        int bl = -1; float br = 0.0f;
-        for (int L = juce::jmax (1, fullLo) + 1; L <= fullHi - 1; ++L)
-            if (nsdf[L] > nsdf[L - 1] && nsdf[L] >= nsdf[L + 1]
-                && ! isCommensurateLag (L, peakLag, kAmbigCents, fullHi))
-                if (nsdf[L] / globalMax > br) { br = nsdf[L] / globalMax; bl = L; }
-        std::printf ("[ambig] peakLag=%d gmax=%.3f topL=%d ratio=%.3f f0=%.1f\n",
-                     peakLag, globalMax, bl, br, f0);   // TEMP v0.14 diagnostics
-    }
     if (ambig >= kAmbigHighLevel)
         polyHighSec += measureSec;   // v0.14: continuous high-ambiguity duration
     else if (ambig < kAmbigPolyLowLevel)

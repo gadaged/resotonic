@@ -421,12 +421,18 @@ void TonalLookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleButton& 
         const auto pill = juce::Rectangle<float> (34.0f, 14.0f).withCentre (r.getCentre());
         drawLedPill (g, pal, pill, t, dim);
 
+        // v0.13: captions come from properties (PRE/POST default); width per
+        // pixel-font glyph (6 px, minus 1 for the string)
+        const auto capL = props.getWithDefault ("trSwitchCaptL", "PRE").toString();
+        const auto capR = props.getWithDefault ("trSwitchCaptR", "POST").toString();
+        const auto capLW = (float) (capL.length() * 6 - 1);
+        const auto capRW = (float) (capR.length() * 6 - 1);
         const auto litColour = juce::Colour (pal.accent).withMultipliedAlpha (dim);
         const auto offColour = juce::Colour (pal.muted).withMultipliedAlpha (dim);
-        const auto preRect   = pill.withWidth (17.0f).translated (-21.0f, 0.0f);
-        const auto postRect  = pill.withLeft (pill.getRight() + 4.0f).withWidth (23.0f);
-        drawPixelTextCentred (g, preRect,  "PRE",  1.0f, offColour.interpolatedWith (litColour, t));
-        drawPixelTextCentred (g, postRect, "POST", 1.0f, litColour.interpolatedWith (offColour, t));
+        const auto preRect   = pill.withWidth (capLW + 2.0f).translated (-(capLW + 4.0f), 0.0f);
+        const auto postRect  = pill.withLeft (pill.getRight() + 4.0f).withWidth (capRW + 2.0f);
+        drawPixelTextCentred (g, preRect,  capL, 1.0f, offColour.interpolatedWith (litColour, t));
+        drawPixelTextCentred (g, postRect, capR, 1.0f, litColour.interpolatedWith (offColour, t));
         return;
     }
 

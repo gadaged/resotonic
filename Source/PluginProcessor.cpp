@@ -62,6 +62,7 @@ TonalResonatorAudioProcessor::TonalResonatorAudioProcessor()
     octaveParam     = apvts.getRawParameterValue (tr::ids::octave);
     scaleParam      = apvts.getRawParameterValue (tr::ids::scale);
     residualParam   = apvts.getRawParameterValue (tr::ids::residual);
+    squashTrigPitchParam = apvts.getRawParameterValue (tr::ids::squashTrigPitch);
     chordParam      = apvts.getRawParameterValue (tr::ids::chord);
     followParam     = apvts.getRawParameterValue (tr::ids::follow);
     targetParam     = apvts.getRawParameterValue (tr::ids::target);
@@ -303,7 +304,8 @@ void TonalResonatorAudioProcessor::processBlock (juce::AudioBuffer<float>& buffe
         // cooldown). Uncertain input (no pc) changes nothing - only the
         // transient fallback remains.
         const int sqPc = pitchFollow.getPitchClass();
-        const bool retrigAllowed = sqPc >= 0 && sqPc != lastSquashPc && pitchRetrigCooldown <= 0
+        const bool retrigAllowed = squashTrigPitchParam->load() >= 0.5f   // v0.15: Pitch mode only
+            && sqPc >= 0 && sqPc != lastSquashPc && pitchRetrigCooldown <= 0
             && pitchFollow.getConfidence() >= kSquashRetrigConf
             && pitchFollow.getPolyHighSec() < kSquashRetrigMaxPolyHigh
             && pitchFollow.getChangeIsClean()

@@ -160,6 +160,7 @@ namespace ids
     constexpr const char* squashOn   = "squashOn";
     constexpr const char* crushOn    = "crushOn";
     constexpr const char* residual   = "residual";
+    constexpr const char* squashTrigPitch = "squashTrigPitch";
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();

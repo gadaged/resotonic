@@ -60,6 +60,7 @@ private:
     std::atomic<float>* octaveParam     = nullptr;
     std::atomic<float>* scaleParam      = nullptr;
     std::atomic<float>* residualParam   = nullptr;
+    std::atomic<float>* squashTrigPitchParam = nullptr;
     std::atomic<float>* chordParam      = nullptr;
     std::atomic<float>* followParam     = nullptr;
     std::atomic<float>* targetParam     = nullptr;
@@ -133,10 +134,10 @@ private:
     double monoStreakSec = 0.0;
     int  lastSquashPc = -1;                  // last pitch class seen by the Note-mode retrig (-1 = none)
     int  pitchRetrigCooldown = 0;            // samples left before the next pitch retrig is allowed
-    // v0.14: the Note retrig additionally requires the reading to be MONO-
-    // like: a held chord keeps the NSDF ambiguity high continuously (both
-    // notes sound in every window), while a real note change is high only for
-    // the ~100 ms transition. See docs/squash_note_retrig_proposal.md.
+    // v0.15: the Note retrig additionally requires the PITCH trigger mode
+    // (the Attack mode never pitch-retrigs - chords cannot pump); the
+    // reading must be MONO-like (a held chord keeps the NSDF ambiguity
+    // high continuously, a real note change only for ~100 ms).
     static constexpr float kSquashRetrigMaxPolyHigh = 0.25f;
     int  pitchRetrigInterval = 3840;         // min retrig spacing, 140 ms at 48 kHz (set in prepareToPlay)
     // v0.11: the Note-mode pitch retrig fires only on a strong detector lock -
