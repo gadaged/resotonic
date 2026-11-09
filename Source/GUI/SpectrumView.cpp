@@ -40,6 +40,7 @@ SpectrumView::SpectrumView (tr::SpectrumFifo& fifo, tr::SpectrumFifo& inputFifo,
         fineParams[i]   = apvtsRef.getParameter (nodeFineIds[i]);
         widthParams[i]  = apvtsRef.getParameter (nodeWidthIds[i]);
     }
+    residualAtomic = apvtsRef.getRawParameterValue (tr::ids::residual);   // v0.13 fill
 
     colTotalDb.assign ((size_t) numPlotPoints, 0.0f);
     for (auto& v : colRoleDb)
@@ -47,7 +48,7 @@ SpectrumView::SpectrumView (tr::SpectrumFifo& fifo, tr::SpectrumFifo& inputFifo,
 
     setOpaque (true);
     setInterceptsMouseClicks (true, false);
-    setTooltip ("drag: gain, Shift+drag: fine, wheel: spread");
+    setTooltip ("drag: gain, Shift+drag: fine, wheel: spread; shaded area: removed by RESID");
 }
 
 SpectrumView::~SpectrumView()
@@ -159,6 +160,16 @@ void SpectrumView::timerCallback()
         return;
 
     bool changed = false;
+
+    // v0.13: the RESID fill tracks the knob live
+    const float r = residualAtomic != nullptr
+        ? juce::jlimit (0.0f, 100.0f, residualAtomic->load (std::memory_order_relaxed)) / 100.0f
+        : 1.0f;
+    if (std::abs (r - lastResidualLin) > 0.002f)
+    {
+        lastResidualLin = r;
+        curvesDirty = true;
+    }
 
     publisherRef.read (snapshot);
     const auto hash = computeSnapshotHash();
@@ -438,6 +449,32 @@ void SpectrumView::rebuildCurves()
     for (int role = 0; role < tr::kMaxNotes; ++role)
         buildSmooth (roleCurvePath[role], colRoleDb[role]);
 
+    // v0.13: the RESID duck fill - between the chain response and the response
+    // after the duck. out = chain + (r - 1) * in, so every frequency lands on
+    // exactly h + r - 1 in linear terms. At r = 1 the curves coincide.
+    residualLin = lastResidualLin;
+    residualFillPath.clear();
+    residualEdgePath.clear();
+    if (residualLin < 0.999f)
+    {
+        const float dx = plotRect.getWidth() / (float) (numPlotPoints - 1);
+        auto effDb = [this] (float totalDb)
+        {
+            const float h = std::pow (10.0f, totalDb * 0.05f) + (residualLin - 1.0f);
+            return juce::jlimit (-60.0f, curveMaxDb, 20.0f * std::log10 (juce::jmax (h, 0.001f)));
+        };
+        residualEdgePath.startNewSubPath (plotRect.getX(),
+                                          yForCurveDb (effDb (colTotalDb.front())));
+        for (int i = 1; i < numPlotPoints; ++i)
+            residualEdgePath.lineTo (plotRect.getX() + dx * (float) i,
+                                     yForCurveDb (effDb (colTotalDb[(size_t) i])));
+        residualFillPath = residualEdgePath;
+        for (int i = numPlotPoints - 1; i >= 0; --i)
+            residualFillPath.lineTo (plotRect.getX() + dx * (float) i,
+                                     yForCurveDb (colTotalDb[(size_t) i]));
+        residualFillPath.closeSubPath();
+    }
+
     // Node positions: fundamental frequency + the curve height there, so the
     // hover circles ride the response curve.
     for (int role = 0; role < tr::kMaxNotes; ++role)
@@ -627,6 +664,16 @@ void SpectrumView::paint (juce::Graphics& g)
     // Raw input ghost trace, behind everything (subtle grey).
     g.setColour (juce::Colour (pal.muted).withAlpha (0.25f));
     g.strokePath (ghostLinePath, juce::PathStrokeType (1.0f));
+
+    // v0.13: the region the RESID duck removes (visible only while the knob
+    // is below 100 %) - sits under the spectrum, over the ghost.
+    if (residualLin < 0.999f)
+    {
+        g.setColour (juce::Colour (pal.muted).withAlpha (0.22f));
+        g.fillPath (residualFillPath);
+        g.setColour (juce::Colour (pal.muted).withAlpha (0.50f));
+        g.strokePath (residualEdgePath, juce::PathStrokeType (1.0f));
+    }
 
     g.setColour (juce::Colour (pal.accent).withAlpha (0.20f));
     g.fillPath (spectrumFillPath);

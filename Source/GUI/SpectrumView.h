@@ -153,10 +153,19 @@ private:
 
     juce::Path spectrumFillPath, spectrumLinePath, ghostLinePath;
     juce::Path totalCurvePath, roleCurvePath[tr::kMaxNotes];
+    juce::Path residualFillPath;   // v0.13: region removed by the RESID duck
+    juce::Path residualEdgePath;   // v0.13: the effective (post-duck) curve
     juce::Image gridImage;   // baked grid + labels (rebuilt on resize only)
     // FNV-1a over the band layout; curves rebuild only when it changes.
     juce::uint32 lastCurveHash = 0;
     bool curvesDirty = true;
+
+    // RESID visualisation (v0.13): the effective response is the chain
+    // response with its unity baseline pulled down to r (out = chain + (r-1)*in);
+    // the fill between the two curves is exactly what gets ducked.
+    const std::atomic<float>* residualAtomic = nullptr;   // raw 0..100 % value
+    float residualLin = 1.0f;
+    float lastResidualLin = -1.0f;
 
     // node interaction state (no allocations)
     bool mouseOver = false;

@@ -71,6 +71,25 @@ public:
     // consumes this so ambiguity cannot machine-gun the envelope.
     bool getChangeIsClean() const noexcept { return cleanChange; }
 
+    // v0.14 poly witness (0..~1): the strongest NSDF local maximum at a lag
+    // INCOMMENSURATE with the picked period, relative to the full-range global
+    // max, of the CURRENT reading. Musical intervals cross-correlate positively
+    // (a third's lag reads ~0.8 even with just a tail of that note in the
+    // window), so this alone cannot separate a held chord from a transition -
+    // see polyHighSec below.
+    double getAmbiguity() const noexcept { return ambigPublish; }
+
+    // v0.14: how long the ambiguity has been continuously >= kAmbigHighLevel.
+    // A held chord keeps it high for the whole hold (both notes sound in every
+    // window); a real note change is high only for the ~100 ms transition, then
+    // the washed-out mono window drops it to ~0. The Note-mode retrig gates on
+    // this: a brief high phase is a transition (retrig), a long one is a chord
+    // (no retrig).
+    double getPolyHighSec() const noexcept { return polyHighSec; }
+    // (relative: strongest incommensurate peak / global max - in a balanced
+    // chord both are ~equal energy fractions, so the ratio ~1 at flip moments;
+    // a mono tone has no incommensurate peaks at all)
+
     bool isActive() const noexcept { return activePc >= 0; }
 
 private:
@@ -94,6 +113,10 @@ private:
     static constexpr int   kOctaveConfirmHits = 5;  // consecutive readings an octave jump needs
     static constexpr double kCleanChangeSec = 0.4;  // a change is "clean" when the previous pc held this long
     static constexpr double kCandidateSlideCents = 25.0; // a sliding candidate (transition mixture) never confirms
+    static constexpr double kAmbigCents    = 70.0;  // commensurability tolerance for the poly witness (v0.14)
+    static constexpr double kAmbigHighLevel = 0.60; // ambiguity >= this counts as "poly" (v0.14)
+    static constexpr double kAmbigPolyLowLevel = 0.45; // hysteresis: chord beating dips must not re-arm the gate
+    static constexpr double kPolyHighBlockSec = 0.25; // poly high longer than this = held chord (v0.14)
     static constexpr double kCandidateHoldSec = 0.150; // slow-path confirmation time
     static constexpr double kPcHoldSec     = 0.300; // a changed pc is pinned for at least this long
     static constexpr float kSilenceRms     = 0.002f;
@@ -129,6 +152,8 @@ private:
     double lockSinceSec  = 0.0;         // how long the current pc has been locked (v0.12)
     bool   cleanChange   = true;        // last confirmed change came off a stable lock (v0.12)
     double candidateF0   = 0.0;         // f0 anchor of the candidate run (slide detection, v0.12)
+    double ambigPublish  = 0.0;         // poly witness of the current reading (v0.14)
+    double polyHighSec   = 0.0;         // continuous ambiguity-high duration (v0.14)
 };
 
 //==============================================================================

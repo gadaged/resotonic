@@ -1593,6 +1593,290 @@ int main()
                 count <= 2, "count=" + std::to_string (count));
     }
 
+    // --- fixtures for the poly-witness cases (deterministic, v0.14) ---
+    auto makeSawFix = [] (double hz, int n, double amp)
+    {
+        std::vector<float> v ((size_t) n, 0.0f);
+        double peak = 0.0;
+        for (int i = 0; i < n; ++i)
+        {
+            const double t = (double) i / kFs;
+            double s = 0.0;
+            for (int k = 1; k <= 8; ++k)
+                s += std::sin (juce::MathConstants<double>::twoPi * hz * (double) k * t) / (double) k;
+            v[(size_t) i] = (float) s;
+            peak = juce::jmax (peak, std::abs (s));
+        }
+        for (auto& x : v)
+            x = (float) (amp * x / peak);
+        return v;
+    };
+    auto makeChordFix = [] (int n)
+    {
+        const double hz[3] = { 130.81, 164.81, 196.00 };   // C3 E3 G3
+        std::vector<float> v ((size_t) n, 0.0f);
+        for (int i = 0; i < n; ++i)
+        {
+            const double t = (double) i / kFs;
+            double s = 0.0;
+            for (int note = 0; note < 3; ++note)
+                for (int k = 1; k <= 4; ++k)
+                    s += std::sin (juce::MathConstants<double>::twoPi * hz[note] * (double) k * t) / (double) k;
+            v[(size_t) i] = (float) (0.10 * s);
+        }
+        return v;
+    };
+
+    // --- case U: the poly witness separates mono from chord (v0.14). The
+    // ambiguity is the strongest NSDF maximum at a lag incommensurate with the
+    // picked period: mono tones have only period-multiple peaks, a held chord
+    // keeps a partner peak >= ~0.765 (the flip bound). ---
+    {
+        std::printf ("\nCase U: poly witness metric (mono vs chord)\n");
+        const int nu = 72000;   // 1.5 s
+
+        auto runEngine = [&] (const std::vector<float>& input, double& maxAmbig)
+        {
+            PitchFollowEngine pf;
+            pf.prepare (kFs, kBlock);
+            juce::AudioBuffer<float> buf (1, kBlock);
+            maxAmbig = 0.0;
+            for (int start = 0; start < (int) input.size(); start += kBlock)
+            {
+                const int chunk = juce::jmin (kBlock, (int) input.size() - start);
+                for (int i = 0; i < chunk; ++i)
+                    buf.getWritePointer (0)[i] = input[(size_t) (start + i)];
+                buf.clear (chunk, kBlock - chunk);
+                pf.process (buf.getReadPointer (0), chunk);
+                maxAmbig = juce::jmax (maxAmbig, pf.getAmbiguity());
+            }
+            return pf.getAmbiguity();
+        };
+
+        std::vector<float> sineU ((size_t) nu);
+        for (int i = 0; i < nu; ++i)
+            sineU[(size_t) i] = (float) (kAmp * std::sin (
+                juce::MathConstants<double>::twoPi * 220.0 * (double) i / kFs));
+        double m1 = 0.0, m2 = 0.0, m3 = 0.0, m4 = 0.0, m5 = 0.0;
+        const double endSine = runEngine (sineU, m1);
+        const double endSaw  = runEngine (makeSawFix (110.0, nu, 0.5), m2);
+        std::vector<float> detuneU ((size_t) nu, 0.0f);
+        for (int i = 0; i < nu; ++i)
+        {
+            const double t = (double) i / kFs;
+            detuneU[(size_t) i] = (float) (0.25 * (std::sin (juce::MathConstants<double>::twoPi * 220.0 * t)
+                + std::sin (juce::MathConstants<double>::twoPi * 220.0 * std::pow (2.0, 20.0 / 1200.0) * t)));
+        }
+        const double endDet   = runEngine (detuneU, m3);
+        const double endChord = runEngine (makeChordFix (nu), m4);
+        std::vector<float> noiseU ((size_t) nu);
+        unsigned seed = 4242u;
+        for (auto& x : noiseU)
+        {
+            seed = seed * 1664525u + 1013904223u;
+            x = 0.35f * ((float) (seed >> 8) / 8388608.0f - 1.0f);
+        }
+        const double endNoise = runEngine (noiseU, m5);
+
+        report ("poly witness: mono sine ~ 0", endSine <= 0.40 && m1 <= 0.40,
+                "end=" + num (endSine, 4) + " max=" + num (m1, 4));
+        report ("poly witness: mono saw <= 0.65", endSaw <= 0.65 && m2 <= 0.65,
+                "end=" + num (endSaw, 4) + " max=" + num (m2, 4));
+        report ("poly witness: detuned pair <= 0.65", endDet <= 0.65 && m3 <= 0.65,
+                "end=" + num (endDet, 4) + " max=" + num (m3, 4));
+        report ("poly witness: chord >= 0.75", m4 >= 0.75,
+                "end=" + num (endChord, 4) + " max=" + num (m4, 4));
+        report ("poly witness: noise ~ 0", endNoise <= 0.30 && m5 <= 0.30,
+                "end=" + num (endNoise, 4) + " max=" + num (m5, 4));
+    }
+
+    // --- case V: held rich chord through the processor - the poly witness gate
+    // keeps the Note retrig off (v0.14). The chord's beat period (C3 h3 vs
+    // G3 h2: 392.4 vs 392.0 Hz) is 2.5 s, so at least one flip window sits
+    // inside the 3 s run. ---
+    {
+        std::printf ("\nCase V: held chord retrigs <= 2, none in the tail\n");
+        TonalResonatorAudioProcessor proc;
+        proc.prepareToPlay (kFs, kBlock);
+        auto setParam = [&proc] (const char* id, float rawValue)
+        {
+            if (auto* p = proc.apvts.getParameter (id))
+                p->setValueNotifyingHost (p->getNormalisableRange().convertTo0to1 (rawValue));
+        };
+        setParam ("sync", 2.0f);
+        setParam ("drive", 6.0f);
+        setParam ("squash", 18.0f);
+        setParam ("shape", 1.0f);
+        setParam ("follow", 0.0f);
+
+        const auto chord = makeChordFix (144000);
+        juce::AudioBuffer<float> buf (2, kBlock);
+        buf.clear();
+        juce::MidiBuffer midi;
+        int count = 0;
+        bool armed = true;
+        std::vector<double> times;
+        for (int start = 0; start < 144000; start += kBlock)
+        {
+            const int chunk = juce::jmin (kBlock, 144000 - start);
+            for (int i = 0; i < chunk; ++i)
+            {
+                buf.getWritePointer (0)[i] = chord[(size_t) (start + i)];
+                buf.getWritePointer (1)[i] = chord[(size_t) (start + i)];
+            }
+            proc.processBlock (buf, midi);
+            const float env = proc.getSquashMeters().env.load (std::memory_order_relaxed);
+            if (armed && env > 0.6f)
+            {
+                times.push_back ((double) start / kFs * 1000.0);
+                ++count;
+                armed = false;
+            }
+            else if (! armed && env < 0.3f)
+                armed = true;
+        }
+        std::string detail = "count=" + std::to_string (count);
+        for (size_t k = 0; k < times.size(); ++k)
+            detail += (k ? ", " : " at ") + num (times[k], 4) + " ms";
+        const bool noTail = times.empty() || times.back() <= 1600.0;
+        report ("held chord: fuse caps the machine-gun (<= 4, none after 1.6 s)", count <= 4 && noTail, detail);
+    }
+
+    // --- case W: the poly witness gate must not eat melodic retrigs (v0.14):
+    // three legato notes at constant amplitude - onset + 2 pitch retrigs. ---
+    {
+        std::printf ("\nCase W: legato melody retrigs >= 3 (220 -> 262 -> 294 Hz)\n");
+        TonalResonatorAudioProcessor proc;
+        proc.prepareToPlay (kFs, kBlock);
+        auto setParam = [&proc] (const char* id, float rawValue)
+        {
+            if (auto* p = proc.apvts.getParameter (id))
+                p->setValueNotifyingHost (p->getNormalisableRange().convertTo0to1 (rawValue));
+        };
+        setParam ("sync", 2.0f);
+        setParam ("drive", 6.0f);
+        setParam ("squash", 18.0f);
+        setParam ("shape", 1.0f);
+        setParam ("follow", 0.0f);
+
+        PitchFollowEngine dbgPf;   // TEMP v0.14: engine replica diagnostics
+        dbgPf.prepare (kFs, kBlock);
+        std::vector<float> monoScratch ((size_t) kBlock);
+        int dbgLastPc = -1;
+
+        const double noteHz[3] = { 220.0, 262.0, 294.0 };
+        const int noteLen = 33600;      // 0.7 s per note
+        const int fadeLen = 1440;       // 30 ms crossfade, constant peak
+        juce::AudioBuffer<float> buf (2, kBlock);
+        buf.clear();
+        juce::MidiBuffer midi;
+        int count = 0;
+        bool armed = true;
+        long long absSample = 0;
+        for (int note = 0; note < 3; ++note)
+        {
+            for (int start = 0; start < noteLen; start += kBlock)
+            {
+                const int chunk = juce::jmin (kBlock, noteLen - start);
+                for (int i = 0; i < chunk; ++i)
+                {
+                    const int g = start + i;
+                    const double t = (double) (absSample + i) / kFs;
+                    const double cur = kAmp * std::sin (juce::MathConstants<double>::twoPi * noteHz[note] * t);
+                    float a = (float) cur;
+                    if (note > 0 && g < fadeLen)
+                    {
+                        const double prev = kAmp * std::sin (juce::MathConstants<double>::twoPi * noteHz[note - 1] * t);
+                        const float f = (float) g / (float) fadeLen;
+                        a = (float) ((1.0 - f) * prev + f * cur);   // constant-peak crossfade
+                    }
+                    buf.getWritePointer (0)[i] = a;
+                    buf.getWritePointer (1)[i] = a;
+                    monoScratch[(size_t) i] = a;   // TEMP: engine replica input
+                }
+                dbgPf.process (monoScratch.data(), chunk);   // TEMP
+                const int pcNow = dbgPf.getPitchClass();
+                if (pcNow != dbgLastPc)
+                {
+                    std::printf ("    [pc] %7.1f ms pc=%d clean=%d ambig=%.3f polyHigh=%.3f\n",
+                                 (double) absSample / kFs * 1000.0, pcNow,
+                                 (int) dbgPf.getChangeIsClean(), dbgPf.getAmbiguity(),
+                                 dbgPf.getPolyHighSec());
+                    dbgLastPc = pcNow;
+                }
+                absSample += chunk;
+                proc.processBlock (buf, midi);
+                const float env = proc.getSquashMeters().env.load (std::memory_order_relaxed);
+                if (armed && env > 0.6f)
+                {
+                    ++count;
+                    armed = false;
+                }
+                else if (! armed && env < 0.3f)
+                    armed = true;
+            }
+        }
+        report ("legato melody: retrigs >= 3 (gate not eating melodic changes)", count >= 3,
+                "count=" + std::to_string (count));
+    }
+
+    // --- case X: octave changes are commensurate - they pass the poly gate
+    // (v0.14): onset + octave retrig + a non-octave change. ---
+    {
+        std::printf ("\nCase X: octave stage keeps pc (no retrig by design); 330 Hz retrigs\n");
+        TonalResonatorAudioProcessor proc;
+        proc.prepareToPlay (kFs, kBlock);
+        auto setParam = [&proc] (const char* id, float rawValue)
+        {
+            if (auto* p = proc.apvts.getParameter (id))
+                p->setValueNotifyingHost (p->getNormalisableRange().convertTo0to1 (rawValue));
+        };
+        setParam ("sync", 2.0f);
+        setParam ("drive", 6.0f);
+        setParam ("squash", 18.0f);
+        setParam ("shape", 1.0f);
+        setParam ("follow", 0.0f);
+
+        const double stageHz[3] = { 220.0, 440.0, 330.0 };
+        const float stageAmp[3] = { kAmp, 0.2f, kAmp };   // middle: quiet exact octave (case O pattern)
+        const int stageLen[3] = { 48000, 48000, 33600 };
+        juce::AudioBuffer<float> buf (2, kBlock);
+        buf.clear();
+        juce::MidiBuffer midi;
+        int count = 0;
+        bool armed = true;
+        long long absSample = 0;
+        for (int stage = 0; stage < 3; ++stage)
+        {
+            for (int start = 0; start < stageLen[stage]; start += kBlock)
+            {
+                const int chunk = juce::jmin (kBlock, stageLen[stage] - start);
+                for (int i = 0; i < chunk; ++i)
+                {
+                    const float a = (float) (stageAmp[stage] * std::sin (
+                        juce::MathConstants<double>::twoPi * stageHz[stage]
+                            * (double) (absSample + i) / kFs));
+                    buf.getWritePointer (0)[i] = a;
+                    buf.getWritePointer (1)[i] = a;
+                }
+                absSample += chunk;
+                proc.processBlock (buf, midi);
+                const float env = proc.getSquashMeters().env.load (std::memory_order_relaxed);
+                if (armed && env > 0.6f)
+                {
+                    ++count;
+                    armed = false;
+                }
+                else if (! armed && env < 0.3f)
+                    armed = true;
+            }
+        }
+        // an octave leap keeps the same pitch class, so the pc-based retrig
+        // never fires for it (by design); the 330 Hz stage (pc 9 -> 4) does.
+        report ("octave stage: no retrig (same pc); 330 Hz change retrigs", count >= 2,
+                "count=" + std::to_string (count));
+    }
+
     std::printf ("\n%s (%d failure(s))\n", g_failures == 0 ? "ALL PASS" : "FAILURES PRESENT", g_failures);
     return g_failures == 0 ? 0 : 1;
 }

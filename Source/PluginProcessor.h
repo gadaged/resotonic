@@ -123,8 +123,21 @@ private:
     int heldNotes[kHeldCapacity] = {};       // LIFO stack, top = most recent note
     int heldCount = 0;
     bool lastPitchRun = false;               // detector was fed last block (false->true edge resets it)
+    // v0.14 rate fuse: >= 4 pitch retrigs within 2.5 s means the input is a
+    // held chord whose balance keeps re-arming the gate - block further pitch
+    // retrigs until the reading stays mono-like (ambiguity < 0.3) for 0.5 s.
+    double blockClockSec = 0.0;              // process-block clock for the fuse window
+    double retrigTimes[4] = { -1.0e9, -1.0e9, -1.0e9, -1.0e9 };
+    int  retrigTimesIdx = 0;
+    bool retrigFuseBlown = false;
+    double monoStreakSec = 0.0;
     int  lastSquashPc = -1;                  // last pitch class seen by the Note-mode retrig (-1 = none)
     int  pitchRetrigCooldown = 0;            // samples left before the next pitch retrig is allowed
+    // v0.14: the Note retrig additionally requires the reading to be MONO-
+    // like: a held chord keeps the NSDF ambiguity high continuously (both
+    // notes sound in every window), while a real note change is high only for
+    // the ~100 ms transition. See docs/squash_note_retrig_proposal.md.
+    static constexpr float kSquashRetrigMaxPolyHigh = 0.25f;
     int  pitchRetrigInterval = 3840;         // min retrig spacing, 140 ms at 48 kHz (set in prepareToPlay)
     // v0.11: the Note-mode pitch retrig fires only on a strong detector lock -
     // NSDF peak floor (clean tones sit near 1.0, polyphony/noise well below).

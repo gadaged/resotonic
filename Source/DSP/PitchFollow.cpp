@@ -4,6 +4,19 @@
 
 namespace tr
 {
+// v0.14 poly witness helper: a lag is commensurate with the picked period
+// when it sits within centsTol of k*L1 (period multiples) or L1/k
+// (subharmonics) - those peaks belong to the note itself, not to a partner.
+static bool isCommensurateLag (int L, int L1, double centsTol, int hiLimit) noexcept
+{
+    for (int k = 1; k * L1 <= hiLimit + L1; ++k)
+        if (std::abs (1200.0 * std::log2 ((double) L / ((double) k * (double) L1))) <= centsTol)
+            return true;
+    for (int k = 2; k <= 4; ++k)
+        if (std::abs (1200.0 * std::log2 ((double) (k * L) / (double) L1)) <= centsTol)
+            return true;
+    return false;
+}
 
 void PitchFollowEngine::prepare (double sampleRate, int maxBlockSize)
 {
@@ -39,6 +52,8 @@ void PitchFollowEngine::reset() noexcept
     candidateHits = 0;
     candidateSec = 0.0;
     candidateF0 = 0.0;
+    ambigPublish = 0.0;
+    polyHighSec = 0.0;
     pcHoldSec = 0.0;
     silenceSec = 0.0;
     activeF0 = 0.0;
@@ -190,6 +205,7 @@ void PitchFollowEngine::runDetection() noexcept
             restricted = true;
         }
     }
+    bool nsdfIsFull = ! restricted;   // v0.14: is nsdf[] covering the full range?
 
     float globalMax = computeNsdf (lo, hi);
     int peakLag;
@@ -202,6 +218,7 @@ void PitchFollowEngine::runDetection() noexcept
         // escape: nothing usable near the locked f0 - rescan the full range
         globalMax = computeNsdf (fullLo, fullHi);
         pickPeak (lagMin, lagMax, kPeakThreshold * globalMax, peakLag, peakVal);
+        nsdfIsFull = true;
     }
     else if (restricted && (peakLag >= hi - 1 || peakLag <= lo + 1))
     {
@@ -211,6 +228,7 @@ void PitchFollowEngine::runDetection() noexcept
         // forever (case R). An edge-clamped fallback is not a usable peak.
         globalMax = computeNsdf (fullLo, fullHi);
         pickPeak (lagMin, lagMax, kPeakThreshold * globalMax, peakLag, peakVal);
+        nsdfIsFull = true;
     }
 
     if (peakLag <= 0)
@@ -253,6 +271,37 @@ void PitchFollowEngine::runDetection() noexcept
     // --- pin (v0.9): a freshly changed pitch class cannot change again for
     // >= 300 ms, so an ambiguous reading can never flip the note straight back
     const double measureSec = (double) kDetectInterval / fs;
+
+    // v0.14 poly witness: the strongest NSDF local maximum at a lag
+    // incommensurate with the picked period. While locked the search above ran
+    // on the restricted window - rescan the full range (peakLag/peakVal are
+    // already captured, overwriting nsdf[] is safe) so a wide-voiced chord's
+    // partner peak is always seen. A held chord keeps a partner peak >= ~0.765
+    // (the flip bound); a mono tone has only commensurate peaks.
+    if (! nsdfIsFull)
+        globalMax = computeNsdf (fullLo, fullHi);   // re-scan: the ratio's denominator must be the FULL-range max
+    float ambig = 0.0f;
+    if (globalMax > 0.05f)
+        for (int L = juce::jmax (1, fullLo) + 1; L <= fullHi - 1; ++L)
+            if (nsdf[L] > nsdf[L - 1] && nsdf[L] >= nsdf[L + 1]
+                && ! isCommensurateLag (L, peakLag, kAmbigCents, fullHi))
+                ambig = juce::jmax (ambig, (float) (nsdf[L] / globalMax));
+    ambigPublish = ambig;   // instant value of this reading
+    if (ambig >= 0.6f)
+    {
+        int bl = -1; float br = 0.0f;
+        for (int L = juce::jmax (1, fullLo) + 1; L <= fullHi - 1; ++L)
+            if (nsdf[L] > nsdf[L - 1] && nsdf[L] >= nsdf[L + 1]
+                && ! isCommensurateLag (L, peakLag, kAmbigCents, fullHi))
+                if (nsdf[L] / globalMax > br) { br = nsdf[L] / globalMax; bl = L; }
+        std::printf ("[ambig] peakLag=%d gmax=%.3f topL=%d ratio=%.3f f0=%.1f\n",
+                     peakLag, globalMax, bl, br, f0);   // TEMP v0.14 diagnostics
+    }
+    if (ambig >= kAmbigHighLevel)
+        polyHighSec += measureSec;   // v0.14: continuous high-ambiguity duration
+    else if (ambig < kAmbigPolyLowLevel)
+        polyHighSec = 0.0;           // clearly mono: reset; the 0.45-0.60 band holds (beating dips)
+
     if (activePc >= 0)
         lockSinceSec += measureSec;   // v0.12: age of the current lock, read on the next confirmed change
     if (pcHoldSec > 0.0)

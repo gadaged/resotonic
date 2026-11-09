@@ -303,19 +303,56 @@ void TonalResonatorAudioProcessor::processBlock (juce::AudioBuffer<float>& buffe
         // cooldown). Uncertain input (no pc) changes nothing - only the
         // transient fallback remains.
         const int sqPc = pitchFollow.getPitchClass();
-        if (sqPc >= 0 && sqPc != lastSquashPc && pitchRetrigCooldown <= 0
+        const bool retrigAllowed = sqPc >= 0 && sqPc != lastSquashPc && pitchRetrigCooldown <= 0
             && pitchFollow.getConfidence() >= kSquashRetrigConf
-            && pitchFollow.getChangeIsClean())
+            && pitchFollow.getPolyHighSec() < kSquashRetrigMaxPolyHigh
+            && pitchFollow.getChangeIsClean()
+            && ! retrigFuseBlown;
+        if (retrigAllowed)
         {
             if (syncIdx == 2)
                 pitchChanged = true;
             lastSquashPc = sqPc;
             pitchRetrigCooldown = pitchRetrigInterval;
+
+            // v0.14 rate fuse: 4 retrigs inside a 2.5 s window = a held chord
+            // whose balance keeps re-arming the gate - block until mono-like
+            retrigTimes[retrigTimesIdx] = blockClockSec;
+            retrigTimesIdx = (retrigTimesIdx + 1) % 4;
+            bool allRecent = true;
+            for (double rt : retrigTimes)
+                if (rt < blockClockSec - 2.5)
+                    allRecent = false;
+            if (allRecent)
+            {
+                retrigFuseBlown = true;
+                monoStreakSec = 0.0;
+            }
         }
     }
     lastPitchRun = pitchRun;
     if (pitchRetrigCooldown > 0)
         pitchRetrigCooldown -= numSamples;
+
+    // v0.14 rate fuse release: the fuse opens again after the reading stays
+    // mono-like (no incommensurate partner) for 0.5 s straight
+    blockClockSec += numSamples / getSampleRate();
+    if (retrigFuseBlown)
+    {
+        if (pitchFollow.getAmbiguity() < 0.30)
+        {
+            monoStreakSec += numSamples / getSampleRate();
+            if (monoStreakSec >= 0.5)
+            {
+                retrigFuseBlown = false;
+                monoStreakSec = 0.0;
+                for (double& rt : retrigTimes)
+                    rt = -1.0e9;
+            }
+        }
+        else
+            monoStreakSec = 0.0;
+    }
 
     tr::ControlSnapshot cs;
     const float noteGainsDb[tr::kMaxNotes] = { gainRootParam->load(), gainThirdParam->load(),
