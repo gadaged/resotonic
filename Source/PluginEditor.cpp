@@ -13,12 +13,12 @@ namespace
     std::array<SectionLayout, 8> getSectionLayout()
     {
         return {{
-            // Row 1 (v0.13: RESONATOR widened for the RESID knob, SQUASH takes
-            // the old OUTPUT column; OUTPUT moved down to row 2)
+            // Row 1 (v0.16: RESONATOR widened a touch more (airier knob grid),
+            // NOTES and SQUASH slimmed to fit)
             { {  10, 318, 190, 182 }, "HARMONY"   },
-            { { 208, 318, 272, 182 }, "NOTES"     },
-            { { 488, 318, 168, 182 }, "RESONATOR" },
-            { { 664, 318, 286, 182 }, "SQUASH"    },
+            { { 208, 318, 260, 182 }, "NOTES"     },
+            { { 476, 318, 192, 182 }, "RESONATOR" },
+            { { 676, 318, 274, 182 }, "SQUASH"    },
             // Row 2 (v0.13: OUTPUT sits right of the SQUASH scope; BITCRUSH
             // slimmed to fit)
             { {  10, 508, 220, 124 }, "FILTER"    },
@@ -242,11 +242,6 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
     // Section title LED toggles (no "ON"/"OFF" text - the switch itself reads).
     squashOnButton.getProperties().set ("trLed", 1);
     canvas.addAndMakeVisible (squashOnButton);
-    squashTrigButton.setButtonText ({});   // PITCH/ATTACK captions are drawn by the LnF
-    squashTrigButton.getProperties().set ("trPixelSwitch", 1);
-    squashTrigButton.getProperties().set ("trSwitchCaptL", "PITCH");
-    squashTrigButton.getProperties().set ("trSwitchCaptR", "ATTACK");
-    canvas.addAndMakeVisible (squashTrigButton);
     crushOnButton.getProperties().set ("trLed", 1);
     canvas.addAndMakeVisible (crushOnButton);
 
@@ -311,7 +306,6 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
     for (int i = 0; i < 4; ++i)
         allOctNoteAttachments[i] = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processorRef.apvts, allOctNoteIds[i], allOctNoteButtons[i]);
     squashOnAttachment   = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>   (processorRef.apvts, tr::ids::squashOn,   squashOnButton);
-    squashTrigAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>   (processorRef.apvts, tr::ids::squashTrigPitch, squashTrigButton);
     crushOnAttachment    = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>   (processorRef.apvts, tr::ids::crushOn,    crushOnButton);
     crushPosAttachment   = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>   (processorRef.apvts, tr::ids::crushPos,   crushPosButton);
 
@@ -549,7 +543,6 @@ void TonalResonatorAudioProcessorEditor::setTooltips()
     attackKnob.setTooltip ("Attack: squash envelope attack time");
     releaseKnob.setTooltip ("Release: squash envelope release time");
     squashOnButton.setTooltip ("Squash on/off");
-    squashTrigButton.setTooltip ("Note trigger: Pitch = re-attack on note changes (legato); Attack = transients only (chords never pump)");
 
     mixKnob.setTooltip ("Mix: wet/dry blend");
     outputKnob.setTooltip ("Output: final level trim");
@@ -690,11 +683,12 @@ void TonalResonatorAudioProcessorEditor::resized()
         }
     }
 
-    // RESONATOR (row 1): 2+3 knob grid + the global ALL OCT LED below
+    // RESONATOR (row 1): 2+3 knob grid + the global ALL OCT LED below (the
+    // grid sits a pixel higher: a visible gap before the LED row)
     {
         auto a = sections[2].bounds.reduced (6).withTrimmedTop (TonalLookAndFeel::sectionTitleHeight);
         auto switchArea = a.removeFromBottom (14);   // one 14 px LED row
-        a.removeFromBottom (2);
+        a.removeFromBottom (3);
 
         const int cellH  = a.getHeight() / 2;
         const int cellW2 = a.getWidth() / 2;
@@ -702,7 +696,7 @@ void TonalResonatorAudioProcessorEditor::resized()
         widthStKnob.setBounds   ({ a.getX() + cellW2, a.getY(), cellW2, cellH });
 
         // v0.12: the bottom row holds three narrow cells (HARM/ROLL/RESID);
-        // their 44 px dial is width-limited, the pixel caption font is 6 px
+        // the 48 px dial fits the 60 px cells, the pixel caption font is 6 px
         // per glyph so the shortened captions fit
         const int row2Y  = a.getY() + cellH;
         const int cellW3 = a.getWidth() / 3;
@@ -783,7 +777,6 @@ void TonalResonatorAudioProcessorEditor::resized()
     transferView.setBounds (sections[6].bounds.reduced (6).withTrimmedTop (TonalLookAndFeel::sectionTitleHeight));
 
     // Header LED toggles, right-aligned inside the section title rows.
-    squashTrigButton.setBounds ({ sections[3].bounds.getRight() - 170, sections[3].bounds.getY() + 1, 128, 14 });
     squashOnButton.setBounds ({ sections[3].bounds.getRight() - 38, sections[3].bounds.getY() + 1, 34, 14 });
     crushOnButton.setBounds  ({ sections[5].bounds.getRight() - 38, sections[5].bounds.getY() + 1, 34, 14 });
 }

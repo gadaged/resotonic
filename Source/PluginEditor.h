@@ -271,12 +271,6 @@ private:
     juce::ComboBox keyBox, targetBox, scaleBox, chordBox, followBox;   // follow: Off / Audio (UI)
     juce::Label followLabel;      // pixel caption above the chord source combo
     juce::Label scaleLabel;       // pixel caption above the scale combo (beside CHORD SOURCE)
-    // Two-position LED switch (v0.15): SQUASH Note trigger - PITCH (re-attack
-    // on confirmed note changes) / ATTACK (transient fallback only; chords
-    // never pump). Captions are drawn by the LnF (trPixelSwitch).
-    LedPill squashTrigButton;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ToggleAttachment> squashTrigAttachment;
-
     Knob octaveKnob { "OCTAVE", Knob::Size::M };
     FollowInfoView followInfoView;
 

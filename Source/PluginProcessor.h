@@ -134,10 +134,12 @@ private:
     double monoStreakSec = 0.0;
     int  lastSquashPc = -1;                  // last pitch class seen by the Note-mode retrig (-1 = none)
     int  pitchRetrigCooldown = 0;            // samples left before the next pitch retrig is allowed
-    // v0.15: the Note retrig additionally requires the PITCH trigger mode
-    // (the Attack mode never pitch-retrigs - chords cannot pump); the
-    // reading must be MONO-like (a held chord keeps the NSDF ambiguity
-    // high continuously, a real note change only for ~100 ms).
+    // v0.16: the Note retrig additionally requires the PITCH trigger mode
+    // (squashTrigPitch, default OFF = Attack: only the transient fallback
+    // fires, held chords never pump). UI-hidden since v0.16 (user request) -
+    // reachable via automation; the reading must also be MONO-like (a held
+    // chord keeps the NSDF ambiguity high continuously, a real note change
+    // only for ~100 ms).
     static constexpr float kSquashRetrigMaxPolyHigh = 0.25f;
     int  pitchRetrigInterval = 3840;         // min retrig spacing, 140 ms at 48 kHz (set in prepareToPlay)
     // v0.11: the Note-mode pitch retrig fires only on a strong detector lock -
