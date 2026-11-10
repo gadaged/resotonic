@@ -212,7 +212,7 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
     residualKnob.attach (processorRef.apvts, tr::ids::residual);
     residualKnob.setTextSuffix (" %");
 
-    allOctButton.setButtonText ("ALL OCT");
+    allOctButton.setButtonText ("AO");   // v0.17: the LED lives in the RESONATOR grid (caption fits the cell)
     allOctButton.getProperties().set ("trLed", 1);
     canvas.addAndMakeVisible (allOctButton);
 
@@ -683,29 +683,19 @@ void TonalResonatorAudioProcessorEditor::resized()
         }
     }
 
-    // RESONATOR (row 1): 2+3 knob grid + the global ALL OCT LED below (the
-    // grid sits a pixel higher: a visible gap before the LED row)
+    // RESONATOR (row 1): 2x3 grid - OVERTONES/WIDTH + the ALL OCT LED on top,
+    // HARMONICS/ROLLOFF/RESIDUAL below (the full captions fit the 60 px cells)
     {
         auto a = sections[2].bounds.reduced (6).withTrimmedTop (TonalLookAndFeel::sectionTitleHeight);
-        auto switchArea = a.removeFromBottom (14);   // one 14 px LED row
-        a.removeFromBottom (3);
-
         const int cellH  = a.getHeight() / 2;
-        const int cellW2 = a.getWidth() / 2;
-        overtonesKnob.setBounds ({ a.getX(), a.getY(), cellW2, cellH });
-        widthStKnob.setBounds   ({ a.getX() + cellW2, a.getY(), cellW2, cellH });
-
-        // v0.12: the bottom row holds three narrow cells (HARM/ROLL/RESID);
-        // the 48 px dial fits the 60 px cells, the pixel caption font is 6 px
-        // per glyph so the shortened captions fit
-        const int row2Y  = a.getY() + cellH;
         const int cellW3 = a.getWidth() / 3;
-        harmonicsKnob.setBounds ({ a.getX(),              row2Y, cellW3, cellH });
-        rolloffKnob.setBounds   ({ a.getX() + cellW3,     row2Y, cellW3, cellH });
-        residualKnob.setBounds  ({ a.getX() + 2 * cellW3, row2Y, a.getWidth() - 2 * cellW3, cellH });
-
-        // Caption + gap + pill widths (pixel font: 6 px per glyph minus 1).
-        allOctButton.setBounds (switchArea.removeFromRight (41 + 4 + 34));
+        overtonesKnob.setBounds ({ a.getX(), a.getY(), cellW3, cellH });
+        widthStKnob.setBounds   ({ a.getX() + cellW3, a.getY(), cellW3, cellH });
+        allOctButton.setBounds  (juce::Rectangle<int> (a.getX() + 2 * cellW3, a.getY(),
+                                  a.getWidth() - 2 * cellW3, cellH).withSizeKeepingCentre (49, 14));
+        harmonicsKnob.setBounds ({ a.getX(),              a.getY() + cellH, cellW3, cellH });
+        rolloffKnob.setBounds   ({ a.getX() + cellW3,     a.getY() + cellH, cellW3, cellH });
+        residualKnob.setBounds  ({ a.getX() + 2 * cellW3, a.getY() + cellH, a.getWidth() - 2 * cellW3, cellH });
     }
 
     // SQUASH (row 1)
