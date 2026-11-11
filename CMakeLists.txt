@@ -71,7 +71,14 @@ juce_add_binary_data(ResotonicPresets SOURCES
     Source/Presets/Data/NoiseOrgan.xml
     Source/Presets/Data/PulseWash.xml
     Source/Presets/Data/TunedRoom.xml
-    Source/Presets/Data/BitStorm.xml)
+    Source/Presets/Data/BitStorm.xml
+    Source/Presets/Data/ChipLead.xml
+    Source/Presets/Data/GBKeys.xml
+    Source/Presets/Data/PixelKick.xml
+    Source/Presets/Data/PixelDrums.xml
+    Source/Presets/Data/BrickWall.xml
+    Source/Presets/Data/SoftTape.xml
+    Source/Presets/Data/BassPump.xml)
 
 target_sources(Resotonic PRIVATE
     Source/PluginProcessor.cpp

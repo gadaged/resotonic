@@ -23,7 +23,7 @@ $expected = @(
  'harmSpread','autoGain')
 
 $ranges = @{
- 'root'=@(0,11); 'octave'=@(1,6); 'scale'=@(0,14); 'chord'=@(0,10); 'follow'=@(0,2)
+ 'root'=@(0,11); 'octave'=@(1,6); 'scale'=@(0,14); 'chord'=@(0,12); 'follow'=@(0,2)
  'gainRoot'=@(-24,24); 'gainThird'=@(-24,24); 'gainFifth'=@(-24,24); 'gainSeventh'=@(-24,24)
  'fineRoot'=@(-50,50); 'fineThird'=@(-50,50); 'fineFifth'=@(-50,50); 'fineSeventh'=@(-50,50)
  'widthRoot'=@(0.25,4); 'widthThird'=@(0.25,4); 'widthFifth'=@(0.25,4); 'widthSeventh'=@(0.25,4)
@@ -66,7 +66,7 @@ foreach ($f in $files) {
   }
 }
 
-if ($files.Count -ne 34) { Write-Host ('  [FAIL] expected 34 preset files, found ' + $files.Count); $fail++ }
+if ($files.Count -ne 41) { Write-Host ('  [FAIL] expected 41 preset files, found ' + $files.Count); $fail++ }
 
 if ($fail -eq 0) {
   Write-Host ('ALL PRESETS OK (' + $files.Count + ' files x ' + $expected.Count + ' params)')

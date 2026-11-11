@@ -64,7 +64,7 @@ Alternatively use FOLLOW = Audio (no setup) or the Sidechain bus.
 
 | Section | Parameter | Range | Default |
 |---|---|---|---|
-| Harmony | Key / Octave / Scale / Chord / Target | C..B / 1..6 / 15 scales / 10 templates / Chord-Scale-Chromatic | C / 3 / Major / Minor / Chord |
+| Harmony | Key / Octave / Scale / Chord / Target | C..B / 1..6 / 15 scales / 12 templates / Chord-Scale-Chromatic | C / 3 / Major / Minor / Chord |
 | Chord Source | Follow | Off / Audio (+ MIDI via routing) | Off |
 | Notes ×4 | Gain / All Oct | ±24 dB / on-off | 0 dB / off |
 | Resonator | Overtones / Harmonics / Rolloff / Bandwidth / All Oct / Spread | ±24 dB / 1..10 / 0..24 dB/oct / 0.3..3 st / on-off / on-off | 0 / 6 / 0 / 1.0 / off / off |
@@ -78,18 +78,24 @@ FINE detune (±50 cents) and SPREAD (width multiplier) per note are edited on th
 handles (right-click a handle for the host automation menu); all 51 parameters are
 automatable. The factory `Default` preset equals the fresh-plugin state — fully transparent.
 
-## Presets (34)
+## Presets (41)
 
 Default · Warm Body · Vocal Air · Glass Shimmer · Pentatonic Space · Tape Squash · Follow Maj7 ·
 GameBoy Rain · Notch Sculpt · Octave Bloom · Air HP · Low Drone LP · Pump 1/16 · Sine To Saw ·
 Formant Voice · Bell Tree · Chip Arp · Bass Eroder · Glass Sky · Slow Press · Sidechain Feel ·
 Notch EQ Key · Rain Choir · Bit Drone ·
 White Rain · Noise Soprano · Chromatic Wash · Noise Bass · Sine To Square · Kick Tuner ·
-**Noise Organ · Pulse Wash · Tuned Room · Bit Storm**
+**Noise Organ · Pulse Wash · Tuned Room · Bit Storm ·
+Chip Lead · GB Keys · Pixel Kick · Pixel Drums ·
+Brick Wall · Soft Tape · Bass Pump**
 
-The last four are built for noise material specifically: pure-resonance organ from any
-noise (Noise Organ), BPM-pumped chromatic wash (Pulse Wash), a "tuned room" that keeps the
-source and adds narrow pentatonic rings (Tuned Room), and a crushed chip-choir (Bit Storm).
+Noise family: pure-resonance organ from any noise (Noise Organ), BPM-pumped chromatic wash
+(Pulse Wash), a "tuned room" that keeps the source and adds narrow pentatonic rings (Tuned
+Room), a crushed chip-choir (Bit Storm). Chiptune family: chromatic chip lead (Chip Lead),
+octave-series pulse keys (GB Keys), a kick turned into a pitched 8-bit thump (Pixel Kick),
+drums turned into melodic clicks (Pixel Drums). Squash-first: hard bus crusher (Brick
+Wall), warm even-harmonic tape bite (Soft Tape), pitch-change pump for mono bass (Bass
+Pump).
 
 ## Automation ideas
 

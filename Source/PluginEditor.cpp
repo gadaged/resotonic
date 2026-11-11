@@ -154,10 +154,11 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
         scaleBox.addItem (s.name, scaleBox.getNumItems() + 1);
     canvas.addAndMakeVisible (scaleBox);
 
-    // Interval templates only (indices 0..8): the diatonic "Scale" entry
-    // (parameter index 9) is not selectable from the UI. Written manually (see
-    // applyChordSelection): with 9 items a ComboBoxAttachment would map through
-    // the normalized value and distort every chord from Sus2 upwards.
+    // Interval templates only: the diatonic "Scale" entry (the trailing
+    // parameter index) is not selectable from the UI. Written manually (see
+    // applyChordSelection): with one item fewer than the parameter's choices a
+    // ComboBoxAttachment would map through the normalized value and distort
+    // every chord from Sus2 upwards.
     for (int i = 0; i < tr::kNumChords - 1; ++i)
         chordBox.addItem (tr::kChords[i].name, i + 1);
     chordBox.onChange = [this] { applyChordSelection(); };
@@ -466,8 +467,8 @@ void TonalResonatorAudioProcessorEditor::syncChordSource()
 //==============================================================================
 void TonalResonatorAudioProcessorEditor::applyChordSelection()
 {
-    // Combo item index == parameter index for every shown entry (0..8); the
-    // diatonic "Scale" entry (parameter index 9) stays automation-only.
+    // Combo item index == parameter index for every shown entry; the diatonic
+    // "Scale" entry (the trailing parameter index) stays automation-only.
     if (auto* param = processorRef.apvts.getParameter (tr::ids::chord))
     {
         const int idx = juce::jlimit (0, tr::kNumChords - 2, chordBox.getSelectedItemIndex());
@@ -480,8 +481,8 @@ void TonalResonatorAudioProcessorEditor::applyChordSelection()
 void TonalResonatorAudioProcessorEditor::syncChordTemplate()
 {
     // Mirror the raw parameter (presets / automation may move it). The hidden
-    // "Scale" index 9 clamps onto the last shown template, as everywhere else
-    // in the UI. The popup is left alone while the user is picking.
+    // "Scale" trailing index clamps onto the last shown template, as everywhere
+    // else in the UI. The popup is left alone while the user is picking.
     if (chordParam == nullptr || chordBox.isPopupActive())
         return;
     const int idx = juce::jlimit (0, tr::kNumChords - 2,

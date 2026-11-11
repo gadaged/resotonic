@@ -22,7 +22,7 @@ constexpr float kFreqClamp        = 0.475f;  // hard clamp fraction of fs inside
 constexpr int   kCoeffUpdateBlock = 128;     // max samples between coefficient refreshes
 constexpr float kSmoothingTauSec  = 0.02f;   // smoothing time constant, seconds
 constexpr int   kNumScales        = 15;
-constexpr int   kNumChords        = 11;      // indices 0/1 (Minor/Major) must not move: v0.1 state compat
+constexpr int   kNumChords        = 13;      // indices 0/1 (Minor/Major) must not move: v0.1 state compat
 constexpr float kSquashFadeDb     = 12.0f;   // wet path fades in over the first N dB of squash depth
 
 inline constexpr const char* kNoteNames[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
@@ -76,14 +76,16 @@ inline constexpr ScaleDef kScales[kNumScales] =
 
 // Chords: semitone offsets for the 4 resonator slots (root / 3rd / 5th / 7th).
 // -1 marks an unused slot (triads have no 7th slot). 7th chords use all 4.
-// The last entry ("Scale", v0.18 index 10) is diatonic: built from scale
-// degrees at runtime and NOT selectable from the UI.
+// add9 variants put the NINTH in the fourth slot (root + 14 semitones) - fine
+// detune (+/-50 ct) can never reach it. The last entry ("Scale", the trailing
+// index) is diatonic: built from scale degrees at runtime and NOT selectable
+// from the UI.
 struct ChordDef
 {
     const char* name;
     bool is7th;      // uses the fourth slot (GUI labels it "7TH")
     bool diatonic;   // built from the selected scale, semitones[] ignored
-    int numNotes;    // 3 for triads, 4 for sevenths
+    int numNotes;    // 3 for triads, 4 for sevenths/add9s
     int semitones[4];
 };
 
@@ -99,6 +101,8 @@ inline constexpr ChordDef kChords[kNumChords] =
     { "m7",    true,  false, 4, { 0, 3, 7, 10 } },
     { "maj7",  true,  false, 4, { 0, 4, 7, 11 } },
     { "Dim7",  true,  false, 4, { 0, 3, 6, 9 } },
+    { "add9",  true,  false, 4, { 0, 4, 7, 14 } },
+    { "m add9", true, false, 4, { 0, 3, 7, 14 } },
     { "Scale", false, true,  3, { 0, 3, 7, -1 } },
 };
 
