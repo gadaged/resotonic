@@ -1,7 +1,7 @@
 # Offline audit of the factory presets (run: powershell -File preset_check.ps1).
-# Every Data/*.xml must carry exactly the 49 parameter ids (v0.9 + v0.12
-# residual + v0.15 squashTrigPitch) with values in the parameter ranges of
-# createParameterLayout(). Exits 1 on any problem.
+# Every Data/*.xml must carry exactly the 51 parameter ids (v0.9 + v0.12
+# residual + v0.15 squashTrigPitch + v0.18 harmSpread/autoGain) with values in
+# the parameter ranges of createParameterLayout(). Exits 1 on any problem.
 
 $ErrorActionPreference = 'Stop'
 $dataDir = Join-Path $PSScriptRoot '..\Source\Presets\Data'
@@ -19,10 +19,11 @@ $expected = @(
  'filterType','filterFreq','filterQ',
  'allOct','allOctRoot','allOctThird','allOctFifth','allOctSeventh',
  'squashOn','crushOn',
- 'target','residual','squashTrigPitch')
+ 'target','residual','squashTrigPitch',
+ 'harmSpread','autoGain')
 
 $ranges = @{
- 'root'=@(0,11); 'octave'=@(1,6); 'scale'=@(0,14); 'chord'=@(0,9); 'follow'=@(0,2)
+ 'root'=@(0,11); 'octave'=@(1,6); 'scale'=@(0,14); 'chord'=@(0,10); 'follow'=@(0,2)
  'gainRoot'=@(-24,24); 'gainThird'=@(-24,24); 'gainFifth'=@(-24,24); 'gainSeventh'=@(-24,24)
  'fineRoot'=@(-50,50); 'fineThird'=@(-50,50); 'fineFifth'=@(-50,50); 'fineSeventh'=@(-50,50)
  'widthRoot'=@(0.25,4); 'widthThird'=@(0.25,4); 'widthFifth'=@(0.25,4); 'widthSeventh'=@(0.25,4)
@@ -34,7 +35,8 @@ $ranges = @{
  'filterType'=@(0,3); 'filterFreq'=@(20,20000); 'filterQ'=@(0.5,8)
  'allOct'=@(0,1); 'allOctRoot'=@(0,1); 'allOctThird'=@(0,1); 'allOctFifth'=@(0,1); 'allOctSeventh'=@(0,1)
  'squashOn'=@(0,1); 'crushOn'=@(0,1)
- 'target'=@(0,2); 'residual'=@(0,100); 'squashTrigPitch'=@(0,1) }
+ 'target'=@(0,2); 'residual'=@(0,100); 'squashTrigPitch'=@(0,1)
+ 'harmSpread'=@(0,1); 'autoGain'=@(0,1) }
 
 $fail = 0
 $files = Get-ChildItem $dataDir -Filter '*.xml' | Sort-Object Name
@@ -64,7 +66,7 @@ foreach ($f in $files) {
   }
 }
 
-if ($files.Count -ne 30) { Write-Host ('  [FAIL] expected 30 preset files, found ' + $files.Count); $fail++ }
+if ($files.Count -ne 34) { Write-Host ('  [FAIL] expected 34 preset files, found ' + $files.Count); $fail++ }
 
 if ($fail -eq 0) {
   Write-Host ('ALL PRESETS OK (' + $files.Count + ' files x ' + $expected.Count + ' params)')

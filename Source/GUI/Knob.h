@@ -31,7 +31,10 @@ public:
         if (auto* editor = findParentComponentOfClass<juce::AudioProcessorEditor>())
             if (auto* host = editor->getHostContext())
                 if (auto menu = host->getContextMenuForParameter (parameter))
-                    menu->showNativeMenu (e.getScreenPosition());
+                    // showNativeMenu takes editor-relative coords (forwarded
+                    // verbatim to the host's IContextMenu::popup), not screen
+                    // coords like e.getScreenPosition().
+                    menu->showNativeMenu (e.getEventRelativeTo (editor).getPosition());
     }
 
     // Compact layout: hides the value readout (M/L) and reserves a single

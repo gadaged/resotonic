@@ -114,6 +114,9 @@ private:
     float paramValue (juce::RangedAudioParameter* p) const;
     float clampParam (juce::RangedAudioParameter* p, float v) const;
     void setParamValue (juce::RangedAudioParameter* p, float v);
+    // v0.13: right-click on a node shows the host context menu for its GAIN
+    // param (same editor-relative position convention as Knob)
+    void showHostMenu (int node, const juce::MouseEvent& e);
 
     tr::SpectrumFifo& fifoRef;
     tr::SpectrumFifo& inputFifoRef;
@@ -172,6 +175,7 @@ private:
     int hoveredNode = -1;
     int dragNode = -1;
     bool fineGestureActive = false;   // fine gesture opens lazily on the first Shift+drag
+    bool fineShiftDown = false;       // Shift state of the previous drag event (re-anchor on press)
     float dragStartX = 0.0f, dragStartY = 0.0f;
     float dragStartGainDb = 0.0f;
     float dragStartFineCt = 0.0f;

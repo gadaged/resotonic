@@ -3,7 +3,7 @@
   <PARAM id="octave" value="4"/>
   <PARAM id="scale" value="0"/>
   <PARAM id="chord" value="0"/>
-  <PARAM id="follow" value="0"/>
+  <PARAM id="follow" value="2"/>
   <PARAM id="gainRoot" value="10"/>
   <PARAM id="gainThird" value="12"/>
   <PARAM id="gainFifth" value="9"/>
@@ -48,4 +48,6 @@
   <PARAM id="target" value="0"/>
   <PARAM id="residual" value="100"/>
   <PARAM id="squashTrigPitch" value="0"/>
+  <PARAM id="harmSpread" value="0"/>
+  <PARAM id="autoGain" value="0"/>
 </PARAMS>

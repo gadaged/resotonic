@@ -66,10 +66,23 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
     setOpaque (true);
     setLookAndFeel (&lnf);
 
-    // Persisted theme / accent (state properties written by applyUiTheme):
-    // applied first, so every control's first paint already uses them.
-    lnf.applyUiTheme ((int) processorRef.apvts.state.getProperty ("theme", 0) != 0,
-                      resolveAccentFromState());
+    // Per-user UI settings (theme/accent): stored outside the project so the
+    // look survives across projects and hosts. State properties remain as a
+    // fallback for the very first run (see persistUiTheme).
+    juce::PropertiesFile::Options opts;
+    opts.applicationName = "Resotonic";
+    opts.folderName      = "Resotonic";
+    opts.filenameSuffix  = ".settings";
+    appProperties.setStorageParameters (opts);
+
+    // Applied first, so every control's first paint already uses them.
+    auto* uiProps = appProperties.getUserSettings();
+    const int globalTheme  = uiProps->getIntValue ("theme", -1);
+    const int globalAccent = trgui::accentIndexFromName (uiProps->getValue ("accentName"));
+    const bool light  = globalTheme >= 0 ? (globalTheme != 0)
+                                         : ((int) processorRef.apvts.state.getProperty ("theme", 0) != 0);
+    const int accent  = globalAccent >= 0 ? globalAccent : resolveAccentFromState();
+    lnf.applyUiTheme (light, accent);
 
     // All controls live in the canvas (see EditorCanvas) - the editor itself
     // only paints the letterbox background and hosts the resize grip.
@@ -107,6 +120,9 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
     {
         // v0.11: a picker menu instead of cycling 12 colours by click; each
         // row is drawn in its accent for the current theme, the live one ticked.
+        // showMenuAsync outlives the editor: the host may close the window
+        // while the menu is open, so every action guards through a SafePointer.
+        juce::Component::SafePointer<TonalResonatorAudioProcessorEditor> safe { this };
         juce::PopupMenu menu;
         for (int i = 0; i < trgui::kNumAccents; ++i)
         {
@@ -116,7 +132,12 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
             item.colour   = juce::Colour (lnf.isLightTheme() ? trgui::kAccents[i].onLight
                                                              : trgui::kAccents[i].onDark);
             item.isTicked = (i == lnf.getAccentIndex());
-            item.action   = [this, i] { applyUiTheme (lnf.isLightTheme(), i); };
+            item.action   = [safe, i]
+            {
+                if (safe == nullptr)
+                    return;
+                safe->applyUiTheme (safe->lnf.isLightTheme(), i);
+            };
             menu.addItem (item);
         }
         menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&accentSwatch));
@@ -134,10 +155,12 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
     canvas.addAndMakeVisible (scaleBox);
 
     // Interval templates only (indices 0..8): the diatonic "Scale" entry
-    // (parameter index 9) is not selectable from the UI. Combo item indices
-    // still match the parameter indices for every entry that is shown.
+    // (parameter index 9) is not selectable from the UI. Written manually (see
+    // applyChordSelection): with 9 items a ComboBoxAttachment would map through
+    // the normalized value and distort every chord from Sus2 upwards.
     for (int i = 0; i < tr::kNumChords - 1; ++i)
         chordBox.addItem (tr::kChords[i].name, i + 1);
+    chordBox.onChange = [this] { applyChordSelection(); };
     canvas.addAndMakeVisible (chordBox);
 
     fillComboFromParameter (syncBox, tr::ids::sync);
@@ -148,7 +171,7 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
     canvas.addAndMakeVisible (octaveKnob);
     octaveKnob.attach (processorRef.apvts, tr::ids::octave);
 
-    followLabel.setText ("CHORD SOURCE", juce::dontSendNotification);
+    followLabel.setText ("FOLLOW", juce::dontSendNotification);
     followLabel.setJustificationType (juce::Justification::centredLeft);
     followLabel.getProperties().set ("trPixelCaption", 1);
     canvas.addAndMakeVisible (followLabel);
@@ -215,6 +238,9 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
     allOctButton.setButtonText ("AO");   // v0.17: the LED lives in the RESONATOR grid (caption fits the cell)
     allOctButton.getProperties().set ("trLed", 1);
     canvas.addAndMakeVisible (allOctButton);
+    harmSpreadButton.setButtonText ("HS");   // v0.18: stacked under AO in the same grid cell
+    harmSpreadButton.getProperties().set ("trLed", 1);
+    canvas.addAndMakeVisible (harmSpreadButton);
 
     canvas.addAndMakeVisible (driveKnob);
     driveKnob.attach (processorRef.apvts, tr::ids::drive);
@@ -251,6 +277,9 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
     canvas.addAndMakeVisible (outputKnob);
     outputKnob.attach (processorRef.apvts, tr::ids::output);
     outputKnob.setTextSuffix (" dB");
+    autoGainButton.setButtonText ("AUTO");   // v0.18: LED toggle in the OUTPUT title row
+    autoGainButton.getProperties().set ("trLed", 1);
+    canvas.addAndMakeVisible (autoGainButton);
 
     // Row 2: FILTER
     filterPreResLabel.setText ("PRE-RES", juce::dontSendNotification);
@@ -293,16 +322,17 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
 
     // Attachments last. Knob parameters are already bound inside Knob::attach()
     // (SliderAttachment on the wrapped slider); only combos and bare buttons
-    // need external attachments here. followBox is written manually - see
-    // applyChordSourceSelection / syncChordSource.
+    // need external attachments here. followBox and chordBox are written
+    // manually - see applyChordSourceSelection / applyChordSelection.
     rootAttachment       = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (processorRef.apvts, tr::ids::root,       keyBox);
     targetAttachment     = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (processorRef.apvts, tr::ids::target,     targetBox);
     scaleAttachment      = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (processorRef.apvts, tr::ids::scale,      scaleBox);
-    chordAttachment      = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (processorRef.apvts, tr::ids::chord,      chordBox);
     syncAttachment       = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (processorRef.apvts, tr::ids::sync,       syncBox);
     rateAttachment       = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (processorRef.apvts, tr::ids::rate,       rateBox);
     filterTypeAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (processorRef.apvts, tr::ids::filterType, filterTypeBox);
     allOctAttachment     = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>   (processorRef.apvts, tr::ids::allOct,     allOctButton);
+    harmSpreadAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>   (processorRef.apvts, tr::ids::harmSpread, harmSpreadButton);
+    autoGainAttachment   = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>   (processorRef.apvts, tr::ids::autoGain,   autoGainButton);
     for (int i = 0; i < 4; ++i)
         allOctNoteAttachments[i] = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processorRef.apvts, allOctNoteIds[i], allOctNoteButtons[i]);
     squashOnAttachment   = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>   (processorRef.apvts, tr::ids::squashOn,   squashOnButton);
@@ -330,6 +360,7 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
     updateScaleEnableState();
     updateNotesEnableState();
     syncChordSource();
+    syncChordTemplate();
 
     startTimerHz (30);
     setSize (windowW, windowH);
@@ -368,16 +399,29 @@ void TonalResonatorAudioProcessorEditor::applyUiTheme (bool lightTheme, int acce
     spectrumView.themeChanged();   // re-bake the grid image (caches palette colours)
     repaint();                     // everything else reads the palette per paint
     applyTargetEnableState (true);
+    updateScaleEnableState (true);   // scaleLabel colour comes from the palette
     updateNotesEnableState (true);
 }
 
 void TonalResonatorAudioProcessorEditor::persistUiTheme()
 {
+    const int themeLight = lnf.isLightTheme() ? 1 : 0;
+    const juce::String accentName (trgui::kAccents[lnf.getAccentIndex()].name);
+
     auto& state = processorRef.apvts.state;
-    state.setProperty ("theme", lnf.isLightTheme() ? 1 : 0, nullptr);
+    state.setProperty ("theme", themeLight, nullptr);
     // v0.11: the accent persists by name; the legacy int "accent" property is
     // left untouched (only pre-v0.11 states ever read it).
-    state.setProperty ("accentName", juce::String (trgui::kAccents[lnf.getAccentIndex()].name), nullptr);
+    state.setProperty ("accentName", accentName, nullptr);
+
+    // v0.18: also in the per-user settings file - sticky across projects and
+    // hosts (the ctor prefers it over the state properties).
+    if (auto* props = appProperties.getUserSettings())
+    {
+        props->setValue ("theme", themeLight);
+        props->setValue ("accentName", accentName);
+        props->saveIfNeeded();
+    }
 }
 
 int TonalResonatorAudioProcessorEditor::resolveAccentFromState() const
@@ -419,6 +463,33 @@ void TonalResonatorAudioProcessorEditor::syncChordSource()
         followBox.setSelectedId (wantedId, juce::dontSendNotification);
 }
 
+//==============================================================================
+void TonalResonatorAudioProcessorEditor::applyChordSelection()
+{
+    // Combo item index == parameter index for every shown entry (0..8); the
+    // diatonic "Scale" entry (parameter index 9) stays automation-only.
+    if (auto* param = processorRef.apvts.getParameter (tr::ids::chord))
+    {
+        const int idx = juce::jlimit (0, tr::kNumChords - 2, chordBox.getSelectedItemIndex());
+        param->beginChangeGesture();
+        param->setValueNotifyingHost (param->convertTo0to1 ((float) idx));
+        param->endChangeGesture();
+    }
+}
+
+void TonalResonatorAudioProcessorEditor::syncChordTemplate()
+{
+    // Mirror the raw parameter (presets / automation may move it). The hidden
+    // "Scale" index 9 clamps onto the last shown template, as everywhere else
+    // in the UI. The popup is left alone while the user is picking.
+    if (chordParam == nullptr || chordBox.isPopupActive())
+        return;
+    const int idx = juce::jlimit (0, tr::kNumChords - 2,
+                                  juce::roundToInt (chordParam->load (std::memory_order_relaxed)));
+    if (chordBox.getSelectedItemIndex() != idx)
+        chordBox.setSelectedItemIndex (idx, juce::dontSendNotification);
+}
+
 void TonalResonatorAudioProcessorEditor::applySyncEnableState()
 {
     if (syncParam == nullptr)
@@ -449,13 +520,19 @@ void TonalResonatorAudioProcessorEditor::applyTargetEnableState (bool force)
     followInfoView.setVisible (chordTarget);
 }
 
-void TonalResonatorAudioProcessorEditor::updateScaleEnableState()
+void TonalResonatorAudioProcessorEditor::updateScaleEnableState (bool force)
 {
     // The scale combo participates via MIDI/audio follow, or directly in the
-    // Scale/Chromatic targets.
+    // Scale/Chromatic targets. Timer-guarded like its siblings: without the
+    // early exit the label would repaint at 30 Hz even at rest.
     const bool chordTarget = isChordTarget (targetParam);
     const int followIdx = followParam == nullptr ? 0
         : juce::roundToInt (followParam->load (std::memory_order_relaxed));
+    const int state = (chordTarget ? 2 : 0) + (followIdx > 0 ? 1 : 0);
+    if (! force && state == lastScaleState)
+        return;
+    lastScaleState = state;
+
     scaleBox.setEnabled (! chordTarget || followIdx > 0);
     scaleLabel.setColour (juce::Label::textColourId,
                           juce::Colour ((chordTarget && followIdx == 0) ? lnf.palette().faint
@@ -518,7 +595,7 @@ void TonalResonatorAudioProcessorEditor::setTooltips()
     scaleBox.setTooltip ("Scale: source scale for Scale/Chromatic targets and follow");
     chordBox.setTooltip ("Chord: interval template for the root / 3rd / 5th / 7th slots");
     octaveKnob.setTooltip ("Octave: transposes all resonator frequencies");
-    followBox.setTooltip ("Chord Source: Off = chord knob; Audio = follow input pitch");
+    followBox.setTooltip ("Follow: Off = static chord; Audio = retune the chord to the input pitch (sidechain if routed)");
 
     for (int i = 0; i < 4; ++i)
     {
@@ -532,6 +609,8 @@ void TonalResonatorAudioProcessorEditor::setTooltips()
     harmonicsKnob.setTooltip ("Harmonics: number of resonated harmonics per slot");
     rolloffKnob.setTooltip ("Rolloff: per-octave harmonic level decay");
     allOctButton.setTooltip ("All octaves: harmonics = octave series for every slot");
+    harmSpreadButton.setTooltip ("Harmonic spread: every harmonic lands in its own octave band (overrides All Oct)");
+    autoGainButton.setTooltip ("Auto gain: match the effect loudness to the input level");
 
     driveKnob.setTooltip ("Drive: pre-squash input gain");
     squashKnob.setTooltip ("Squash: depth of the downward compressor");
@@ -575,6 +654,7 @@ void TonalResonatorAudioProcessorEditor::timerCallback()
     updateScaleEnableState();
     updateNotesEnableState();
     syncChordSource();
+    syncChordTemplate();
     syncPresetSelection();
 }
 
@@ -691,8 +771,14 @@ void TonalResonatorAudioProcessorEditor::resized()
         const int cellW3 = a.getWidth() / 3;
         overtonesKnob.setBounds ({ a.getX(), a.getY(), cellW3, cellH });
         widthStKnob.setBounds   ({ a.getX() + cellW3, a.getY(), cellW3, cellH });
+        // Third cell of the top row holds TWO stacked LED pills: ALL OCT and
+        // (v0.18) the harmonic spread - the cell is ~80 px tall, both fit.
         allOctButton.setBounds  (juce::Rectangle<int> (a.getX() + 2 * cellW3, a.getY(),
-                                  a.getWidth() - 2 * cellW3, cellH).withSizeKeepingCentre (49, 14));
+                                  a.getWidth() - 2 * cellW3, cellH)
+                                  .withSizeKeepingCentre (49, 14).translated (0, -8));
+        harmSpreadButton.setBounds (juce::Rectangle<int> (a.getX() + 2 * cellW3, a.getY(),
+                                    a.getWidth() - 2 * cellW3, cellH)
+                                    .withSizeKeepingCentre (49, 14).translated (0, 8));
         harmonicsKnob.setBounds ({ a.getX(),              a.getY() + cellH, cellW3, cellH });
         rolloffKnob.setBounds   ({ a.getX() + cellW3,     a.getY() + cellH, cellW3, cellH });
         residualKnob.setBounds  ({ a.getX() + 2 * cellW3, a.getY() + cellH, a.getWidth() - 2 * cellW3, cellH });
@@ -769,4 +855,5 @@ void TonalResonatorAudioProcessorEditor::resized()
     // Header LED toggles, right-aligned inside the section title rows.
     squashOnButton.setBounds ({ sections[3].bounds.getRight() - 38, sections[3].bounds.getY() + 1, 34, 14 });
     crushOnButton.setBounds  ({ sections[5].bounds.getRight() - 38, sections[5].bounds.getY() + 1, 34, 14 });
+    autoGainButton.setBounds ({ sections[7].bounds.getRight() - 42, sections[7].bounds.getY() + 1, 38, 14 });
 }

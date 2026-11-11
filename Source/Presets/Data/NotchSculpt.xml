@@ -48,4 +48,6 @@
   <PARAM id="target" value="0"/>
   <PARAM id="residual" value="100"/>
   <PARAM id="squashTrigPitch" value="0"/>
+  <PARAM id="harmSpread" value="0"/>
+  <PARAM id="autoGain" value="0"/>
 </PARAMS>

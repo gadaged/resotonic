@@ -233,7 +233,7 @@ private:
     void timerCallback() override;
     void applySyncEnableState();
     void applyTargetEnableState (bool force = false);
-    void updateScaleEnableState();
+    void updateScaleEnableState (bool force = false);
     void updateNotesEnableState (bool force = false);
     void syncPresetSelection();
     void fillComboFromParameter (juce::ComboBox& box, const char* paramID);
@@ -253,8 +253,15 @@ private:
     void applyChordSourceSelection();
     void syncChordSource();
 
+    // CHORD template combo: written manually like the chord source combo - with
+    // 9 items against the 10-choice parameter a ComboBoxAttachment would map
+    // through the normalized value and distort every chord from Sus2 upwards.
+    void applyChordSelection();
+    void syncChordTemplate();
+
     TonalResonatorAudioProcessor& processorRef;
     TonalLookAndFeel lnf;
+    juce::ApplicationProperties appProperties;   // per-user theme/accent (v0.18)
     EditorCanvas canvas;   // all controls live in here (declared before them)
 
     // Header: pixel title, subtitle, presets, theme / accent micro-controls.
@@ -292,6 +299,7 @@ private:
     Knob rolloffKnob   { "ROLLOFF",   Knob::Size::M };
     Knob residualKnob  { "RESIDUAL",  Knob::Size::M };
     LedPill allOctButton;   // LED toggle with slide animation
+    LedPill harmSpreadButton;   // v0.18: every harmonic into its own octave band
 
     // SQUASH (4x2 knob grid: 7 knobs, envelope bar in the last cell)
     juce::ComboBox syncBox, rateBox;
@@ -308,6 +316,7 @@ private:
     // OUTPUT
     Knob mixKnob    { "MIX",    Knob::Size::L };
     Knob outputKnob { "OUTPUT", Knob::Size::L };
+    LedPill autoGainButton;   // v0.18: match wet loudness to the dry input
 
     // Row 2: FILTER / BITCRUSH / SQUASH scope
     juce::Label filterPreResLabel;   // "PRE-RES" pixel caption: the filter feeds the resonator
@@ -330,12 +339,14 @@ private:
 
     // Attachments must come after the controls they bind. Knob parameters are
     // bound by Knob::attach() itself; only combos and bare buttons are here.
-    // The chord source combo is filled/written manually (see applyChordSourceSelection).
+    // The chord source and chord template combos are filled/written manually
+    // (see applyChordSourceSelection / applyChordSelection).
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment>
-        rootAttachment, targetAttachment, scaleAttachment, chordAttachment,
+        rootAttachment, targetAttachment, scaleAttachment,
         syncAttachment, rateAttachment, filterTypeAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>
-        allOctAttachment, squashOnAttachment, crushOnAttachment, crushPosAttachment;
+        allOctAttachment, harmSpreadAttachment, squashOnAttachment, crushOnAttachment,
+        crushPosAttachment, autoGainAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>
         allOctNoteAttachments[4];
 
@@ -355,6 +366,9 @@ private:
     // Cached enable-state inputs (timer-guarded so nothing churns at 30 Hz).
     bool notesChordTarget = true;
     int lastTarget = -1;
+    // Cached (chordTarget, followIdx>0) pair for updateScaleEnableState(),
+    // packed as 2*chordTarget + hasFollow; -1 forces the first application.
+    int lastScaleState = -1;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (TonalResonatorAudioProcessorEditor)
 };

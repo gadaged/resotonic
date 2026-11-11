@@ -169,7 +169,8 @@ void SquashEngine::process (juce::AudioBuffer<float>& buffer, bool noteOnHit, bo
                 bool retrig = false;
                 if (syncIdxT == 1)
                 {
-                    const double pos = playheadValid ? songPosStart + i : freePos + i;
+                    const double pos = playheadValid ? songPosStart + start + i
+                                                     : freePos + start + i;
                     const long long idx = (long long) std::floor (pos / periodSamples);
                     if (idx != lastPeriodIdx) { lastPeriodIdx = idx; retrig = true; }
                 }

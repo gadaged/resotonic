@@ -49,7 +49,7 @@ void LevelMeter::update()
         if (peakTargetDb >= st.peakDb)
         {
             st.peakDb = peakTargetDb;
-            st.peakHoldUntil = now + peakHoldSec;
+            st.peakHoldUntil = now + peakHoldSec * 1000.0;   // hold constants are seconds, now is ms
         }
         else if (now > st.peakHoldUntil)
         {
@@ -57,7 +57,7 @@ void LevelMeter::update()
         }
 
         if (targets[ch][1] >= 1.0f)
-            clipUntil[ch] = now + clipHoldSec;
+            clipUntil[ch] = now + clipHoldSec * 1000.0;
     }
 
     // Repaint only when a level rounded to 0.1 dB moved or a clip LED state

@@ -1,6 +1,12 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(Resotonic VERSION 0.8.0 LANGUAGES C CXX)
+# Single source of truth for the plugin version: bump the VERSION file per
+# release; JucePlugin_VersionString (hosts, saved-state "version" attribute)
+# follows automatically.
+file(READ "${CMAKE_CURRENT_LIST_DIR}/VERSION" RESOTONIC_VERSION)
+string(STRIP "${RESOTONIC_VERSION}" RESOTONIC_VERSION)
+
+project(Resotonic VERSION ${RESOTONIC_VERSION} LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -61,7 +67,11 @@ juce_add_binary_data(ResotonicPresets SOURCES
     Source/Presets/Data/ChromaticWash.xml
     Source/Presets/Data/NoiseBass.xml
     Source/Presets/Data/SineToSquare.xml
-    Source/Presets/Data/KickTuner.xml)
+    Source/Presets/Data/KickTuner.xml
+    Source/Presets/Data/NoiseOrgan.xml
+    Source/Presets/Data/PulseWash.xml
+    Source/Presets/Data/TunedRoom.xml
+    Source/Presets/Data/BitStorm.xml)
 
 target_sources(Resotonic PRIVATE
     Source/PluginProcessor.cpp

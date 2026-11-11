@@ -3,10 +3,6 @@
 namespace tr
 {
 
-// allOct multipliers: harmonic h sits at f * 2^(h-1) (index 0 = fundamental)
-namespace { constexpr float kOctMult[kMaxHarmonics] =
-    { 1.0f, 2.0f, 4.0f, 8.0f, 16.0f, 32.0f, 64.0f, 128.0f, 256.0f, 512.0f }; }
-
 void ResonatorEngine::prepare (double sampleRate)
 {
     currentSampleRate = sampleRate;
@@ -32,7 +28,9 @@ void ResonatorEngine::prepare (double sampleRate)
         q = 0.0f;
     for (auto& c : modeCooldown)
         c = 0;
-    for (auto& p : prevEffAllOct)
+    for (auto& p : activeOctMode)
+        p = false;
+    for (auto& p : pendingOctMode)
         p = false;
     for (auto& p : perNoteOct)
         p = false;
@@ -40,6 +38,11 @@ void ResonatorEngine::prepare (double sampleRate)
     prevNumSlots = 0;
     prevHarmMax  = 0;
     audioBandTop = 0;
+    residualSm   = 1.0f;
+
+    // 6 smoothing taus: even a +24 dB band is exp(-6) ~ -52 dB below its level,
+    // i.e. under the kGateEpsDb bypass gate, at any sample rate
+    modeSwitchSamples = juce::jmax (1, (int) std::ceil (kModeFadeTaus * kSmoothingTauSec * sampleRate));
 }
 
 void ResonatorEngine::process (juce::AudioBuffer<float>& buffer, const ControlSnapshot& cs,
@@ -52,8 +55,12 @@ void ResonatorEngine::process (juce::AudioBuffer<float>& buffer, const ControlSn
 
     const float nyquistLimit = (float) currentSampleRate * kNyquistGate;
     // v0.12 residual: 1 = off; 0 = everything the chain passes at unity is
-    // muted and only the resonant excess (boost minus unity) remains
-    const float residual = juce::jlimit (0.0f, 1.0f, cs.residual);
+    // muted and only the resonant excess (boost minus unity) remains. Smoothed
+    // per sample below: it is the one control that multiplies the whole dry
+    // remainder, so a block-rate step is audible zipper on sustains.
+    const float residualT = juce::jlimit (0.0f, 1.0f, cs.residual);
+    const float residual = std::isfinite (residualT) ? residualT : 1.0f;
+    const float aRes = 1.0f - std::exp (-1.0f / (kSmoothingTauSec * (float) currentSampleRate));
 
     // slot layout (clamped defensively: the snapshot comes from the processor,
     // but the engine must stay safe for any input)
@@ -67,7 +74,7 @@ void ResonatorEngine::process (juce::AudioBuffer<float>& buffer, const ControlSn
     // banks re-target, same trick as the octave-series switch below.
     if (prevNumSlots > 0 && (numSlots != prevNumSlots || harmMax != prevHarmMax))
         for (int n = 0; n < kMaxSlots; ++n)
-            modeCooldown[n] = kModeCooldownChunks;
+            modeCooldown[n] = modeSwitchSamples;
     prevNumSlots = numSlots;
     prevHarmMax  = harmMax;
 
@@ -79,9 +86,14 @@ void ResonatorEngine::process (juce::AudioBuffer<float>& buffer, const ControlSn
     for (int n = 0; n < kMaxSlots; ++n)
     {
         effAllOct[n] = allOct || perNoteOct[n];
-        if (effAllOct[n] != prevEffAllOct[n])
-            modeCooldown[n] = kModeCooldownChunks;
-        prevEffAllOct[n] = effAllOct[n];
+        if (effAllOct[n] != pendingOctMode[n])
+        {
+            // new switch target (mode toggles while still cooling re-arm nothing
+            // unless the cooldown already ran out): fade the slot out first
+            pendingOctMode[n] = effAllOct[n];
+            if (modeCooldown[n] <= 0)
+                modeCooldown[n] = modeSwitchSamples;
+        }
     }
 
     // growing chain: bands re-entering the layout must start clean (invariant:
@@ -160,12 +172,17 @@ void ResonatorEngine::process (juce::AudioBuffer<float>& buffer, const ControlSn
             // math so a 0 Hz slot can never produce a filter
             const bool slotOff = n >= numSlots || cs.slotFreqs[n] <= 0.0f;
             const bool modeSwitching = modeCooldown[n] > 0;
+            if (! modeSwitching && pendingOctMode[n] != activeOctMode[n])
+                activeOctMode[n] = pendingOctMode[n];   // cooldown expired: jump while inaudible
+            // while fading out, the bands still sound at their PRE-switch positions
+            const bool octMode = modeSwitching ? activeOctMode[n] : effAllOct[n];
 
             for (int h = 1; h <= kMaxHarmonics; ++h, ++band)
             {
                 // allOct: the overtone series becomes pure octaves; the rolloff
-                // formula is untouched (log2(h) dB then equals exactly -N dB/oct)
-                const float freq = glideFreq[n] * (effAllOct[n] ? kOctMult[h - 1] : (float) h);
+                // formula is untouched (log2(h) dB then equals exactly -N dB/oct).
+                // Spread: every harmonic into its own octave band (see bandFreq).
+                const float freq = bandFreq (glideFreq[n], h, octMode, harmSpread);
 
                 // negative gains are notches by design (parameters guarantee the
                 // range): NO clamping here, a Biquad peaking cut of any depth is
@@ -239,7 +256,7 @@ void ResonatorEngine::process (juce::AudioBuffer<float>& buffer, const ControlSn
 
         for (int n = 0; n < kMaxSlots; ++n)
             if (modeCooldown[n] > 0)
-                --modeCooldown[n];
+                modeCooldown[n] = juce::jmax (0, modeCooldown[n] - chunk);
 
         // --- audio: samples outer / channels inner. Gated bands are
         // passthrough by construction, so only the active list is processed;
@@ -259,7 +276,8 @@ void ResonatorEngine::process (juce::AudioBuffer<float>& buffer, const ControlSn
                 // residual duck: peaking filters only shape their band regions,
                 // so (chain_out - chain_in) is the resonant excess and
                 // chain_in is the un-shaped remainder: out = excess + r * rest
-                channelData[ch][i] = x + (residual - 1.0f) * xin;
+                residualSm += aRes * (residual - residualSm);
+                channelData[ch][i] = x + (residualSm - 1.0f) * xin;
             }
         }
 
@@ -276,6 +294,8 @@ void ResonatorEngine::process (juce::AudioBuffer<float>& buffer, const ControlSn
     for (int n = 0; n < kMaxSlots; ++n)
     {
         const bool slotOff = n >= numSlots || cs.slotFreqs[n] <= 0.0f;
+        // same effective mode as the coefficient update (pre-switch while fading)
+        const bool octMode = (modeCooldown[n] > 0) ? activeOctMode[n] : effAllOct[n];
 
         for (int h = 1; h <= kMaxHarmonics; ++h, ++band)
         {
@@ -291,7 +311,7 @@ void ResonatorEngine::process (juce::AudioBuffer<float>& buffer, const ControlSn
             }
             // actual band frequency, same formula as the coefficient update
             bs.freq   = slotOff ? 0.0f
-                                : glideFreq[n] * (effAllOct[n] ? kOctMult[h - 1] : (float) h);
+                                : bandFreq (glideFreq[n], h, octMode, harmSpread);
             bs.gainDb = bandGainDb[band];
             bs.q      = glideQ[n];
             bs.role   = n;

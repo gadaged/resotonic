@@ -22,7 +22,7 @@ constexpr float kFreqClamp        = 0.475f;  // hard clamp fraction of fs inside
 constexpr int   kCoeffUpdateBlock = 128;     // max samples between coefficient refreshes
 constexpr float kSmoothingTauSec  = 0.02f;   // smoothing time constant, seconds
 constexpr int   kNumScales        = 15;
-constexpr int   kNumChords        = 10;      // indices 0/1 (Minor/Major) must not move: v0.1 state compat
+constexpr int   kNumChords        = 11;      // indices 0/1 (Minor/Major) must not move: v0.1 state compat
 constexpr float kSquashFadeDb     = 12.0f;   // wet path fades in over the first N dB of squash depth
 
 inline constexpr const char* kNoteNames[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
@@ -76,7 +76,8 @@ inline constexpr ScaleDef kScales[kNumScales] =
 
 // Chords: semitone offsets for the 4 resonator slots (root / 3rd / 5th / 7th).
 // -1 marks an unused slot (triads have no 7th slot). 7th chords use all 4.
-// chord index 9 ("Scale") is diatonic: built from scale degrees at runtime.
+// The last entry ("Scale", v0.18 index 10) is diatonic: built from scale
+// degrees at runtime and NOT selectable from the UI.
 struct ChordDef
 {
     const char* name;
@@ -97,6 +98,7 @@ inline constexpr ChordDef kChords[kNumChords] =
     { "7",     true,  false, 4, { 0, 4, 7, 10 } },
     { "m7",    true,  false, 4, { 0, 3, 7, 10 } },
     { "maj7",  true,  false, 4, { 0, 4, 7, 11 } },
+    { "Dim7",  true,  false, 4, { 0, 3, 6, 9 } },
     { "Scale", false, true,  3, { 0, 3, 7, -1 } },
 };
 
@@ -161,6 +163,8 @@ namespace ids
     constexpr const char* crushOn    = "crushOn";
     constexpr const char* residual   = "residual";
     constexpr const char* squashTrigPitch = "squashTrigPitch";
+    constexpr const char* harmSpread = "harmSpread";  // v0.18: every harmonic into its own octave band
+    constexpr const char* autoGain   = "autoGain";    // v0.18: match wet loudness to the dry input
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();

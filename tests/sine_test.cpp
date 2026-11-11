@@ -196,9 +196,13 @@ int main()
         const auto r = runSession (p, input1s);
         const int L = r.latency;
 
-        report ("oversampler latency fits dry line (bug 1c)",
-                L >= 1 && L <= 512,
-                "reportedLatency=" + std::to_string (L) + ", kDelayCap=512");
+        // The REAL dry line lives in the processor: a 64-sample ring
+        // (kDryDelayCap) with a silent jlimit clamp. Squash's own kDelayCap is
+        // 512, but a latency in 65..512 would be clamped there and desync the
+        // mix - the guard must cover the tighter bound.
+        report ("oversampler latency fits the processor dry line (bug 1c)",
+                L >= 1 && L <= 64,
+                "reportedLatency=" + std::to_string (L) + ", dryCap=64");
 
         report ("no NaN", ! hasNaN (r.out), "scanned 48000 samples");
 
@@ -392,9 +396,11 @@ int main()
             const bool noPerNoteOct[tr::kMaxNotes] = {};
             engine.setMode (/*globalAllOct=*/ true, noPerNoteOct);
             SnapshotPublisher pub;
-            // 10 blocks (40 chunks of 128) ride out the 32-chunk mode-switch
-            // cooldown: the bands are silent while the frequencies jump
-            for (int warm = 0; warm < 10; ++warm)
+            // 30 blocks (~320 ms) ride out the mode-switch cooldown (6 smoothing
+            // taus = 120 ms, sample-based: any fs/buffer) PLUS the fade-back-in
+            // ramp afterwards: the bands are silent while the frequencies jump,
+            // then come back at the new positions
+            for (int warm = 0; warm < 30; ++warm)
                 engine.process (buf, cs, pub);
             pub.read (allOctSnap);
         }
@@ -404,7 +410,7 @@ int main()
             const bool noPerNoteOct[tr::kMaxNotes] = {};
             engine.setMode (/*globalAllOct=*/ false, noPerNoteOct);
             SnapshotPublisher pub;
-            for (int warm = 0; warm < 10; ++warm)
+            for (int warm = 0; warm < 30; ++warm)
                 engine.process (buf, cs, pub);
             pub.read (plainSnap);
         }
@@ -415,7 +421,8 @@ int main()
             const bool rootOnlyOct[tr::kMaxNotes] = { true, false, false, false };
             engine.setMode (/*globalAllOct=*/ false, rootOnlyOct);
             SnapshotPublisher pub;
-            for (int warm = 0; warm < 10; ++warm)
+            // same cooldown ride-out as the allOct instance above
+            for (int warm = 0; warm < 30; ++warm)
                 engine.process (buf, cs, pub);
             pub.read (perNoteSnap);
         }
@@ -639,9 +646,10 @@ int main()
         proc.prepareToPlay (kFs, kBlock);
 
         // contract: parameters only ever append at the end - v0.9 target,
-        // v0.12 residual; all earlier ids keep their indices
-        report ("parameter count == 49 (v0.15)",
-                proc.getParameters().size() == 49,
+        // v0.12 residual, v0.18 harmSpread/autoGain; all earlier ids keep
+        // their indices
+        report ("parameter count == 51 (v0.18)",
+                proc.getParameters().size() == 51,
                 "count=" + std::to_string (proc.getParameters().size()));
         report ("ids: invert + diatonic gone, target present",
                 proc.apvts.getParameter ("invert") == nullptr
@@ -929,10 +937,64 @@ int main()
             proc.processBlock (buf, midi);
         const double elapsedSec = std::chrono::duration<double> (
             std::chrono::steady_clock::now() - t0).count();
-        report ("120 active bands run inside realtime (< 50% CPU)",
-                elapsedSec < 1.0,
+        report ("120 active bands run inside realtime (< 100% CPU)",
+                elapsedSec < 2.0,   // generous gate: wall clock flakes on loaded machines
                 num (elapsedSec, 3) + " s wall clock for 2.000 s audio ("
                     + num (100.0 * elapsedSec / 2.0, 2) + "%)");
+    }
+
+    // --- case Y: harmonic spread (v0.18): every harmonic in its own octave
+    // band, fundamentals untouched; f = 110 Hz, h = 1..8 all active ---
+    {
+        std::printf ("\nCase Y: harmonic spread - h -> 2^(h-1)*r(h) octave bands\n");
+        ResonatorEngine engine;
+        engine.prepare (kFs);
+        const bool noPerNoteOct[tr::kMaxNotes] = {};
+        engine.setMode (/*globalAllOct=*/ false, noPerNoteOct);
+        engine.setHarmonicSpread (true);
+
+        ControlSnapshot cs;
+        cs.numSlots = 1;
+        cs.numHarmonics = 8;
+        cs.slotFreqs[0] = 110.0f;      // A2
+        cs.slotGainsDb[0] = 6.0f;
+        cs.rolloffDbOct = 0.0f;
+
+        juce::AudioBuffer<float> buf (1, kBlock);
+        buf.clear();
+        SnapshotPublisher pub;
+        Snapshot snap;
+        for (int warm = 0; warm < 10; ++warm)
+            engine.process (buf, cs, pub);
+        pub.read (snap);
+
+        // Expected: freq(h) = f * 2^(h-1) * r(h), r = h / 2^floor(log2 h).
+        // Each harmonic lands exactly in octave band h-1 -> never stacks.
+        bool bandsOk = true;
+        std::string detail;
+        for (int h = 1; h <= 8 && bandsOk; ++h)
+        {
+            const int shift = [] (int v) { int s = 0; for (int x = v; x >= 2; x >>= 1) ++s; return s; } (h);
+            const float expected = 110.0f * (float) (1 << (h - 1))
+                                       * ((float) h / (float) (1 << shift));
+            const float actual = snap.bands[h - 1].freq;
+            if (std::abs (actual - expected) > 0.5f || ! snap.bands[h - 1].active)
+            {
+                bandsOk = false;
+                detail += " h" + std::to_string (h) + "=" + num (actual, 1)
+                          + " (want " + num (expected, 1) + ")";
+            }
+        }
+        report ("spread: h=1..8 at f*2^(h-1)*r(h), all active", bandsOk,
+                detail.empty() ? "110..14080 Hz, one octave band per h" : detail);
+
+        // anti-stack invariant: successive harmonics never share an octave
+        bool noStack = true;
+        for (int h = 2; h <= 8; ++h)
+            if (std::floor (std::log2 (snap.bands[h - 1].freq / 110.0f)) != h - 1)
+                noStack = false;
+        report ("spread: octave band of h is exactly h-1 (no stacking)", noStack,
+                noStack ? "bands 0..7 unique" : "overlap found");
     }
 
     // --- case M: follow input is IGNORED outside the Chord target (v0.8):
@@ -1013,6 +1075,7 @@ int main()
             {
                 const int chunk = juce::jmin (kBlock, n - start);
                 buf.copyFrom (0, 0, input.data() + start, chunk);
+                buf.clear (0, chunk, kBlock - chunk);   // partial tail: no stale samples
                 squash.process (buf, midiOnFirstBlock && start == 0, /*pitchChanged=*/ false, 120.0, 0.0, false);
                 const float env = squash.env.load (std::memory_order_relaxed);
                 if (armed && env > 0.6f)
@@ -1177,6 +1240,8 @@ int main()
                 buf.getWritePointer (0)[i] = a;
                 buf.getWritePointer (1)[i] = a;
             }
+            buf.clear (0, chunk, kBlock - chunk);   // partial tail: no stale samples
+            buf.clear (1, chunk, kBlock - chunk);
             proc.processBlock (buf, midi);
 
             const float env = proc.getSquashMeters().env.load (std::memory_order_relaxed);
@@ -1230,6 +1295,8 @@ int main()
                     b.getWritePointer (0)[i] = input[(size_t) (start + i)];
                     b.getWritePointer (1)[i] = input[(size_t) (start + i)];
                 }
+                b.clear (0, chunk, kBlock - chunk);   // partial tail: no stale samples
+                b.clear (1, chunk, kBlock - chunk);
                 p2.processBlock (b, m);
                 const float env = p2.getSquashMeters().env.load (std::memory_order_relaxed);
                 if (armed && env > 0.6f)

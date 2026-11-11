@@ -53,6 +53,15 @@ SpectrumView::SpectrumView (tr::SpectrumFifo& fifo, tr::SpectrumFifo& inputFifo,
 
 SpectrumView::~SpectrumView()
 {
+    // A host can destroy the editor mid-drag (no mouseUp is delivered): close
+    // any automation gesture still open, or the host's write latch stays on.
+    if (dragNode >= 0)
+    {
+        if (gainParams[dragNode] != nullptr)
+            gainParams[dragNode]->endChangeGesture();
+        if (fineGestureActive && fineParams[dragNode] != nullptr)
+            fineParams[dragNode]->endChangeGesture();
+    }
     stopTimer();
 }
 
@@ -577,6 +586,17 @@ void SpectrumView::mouseDown (const juce::MouseEvent& e)
     const int n = nodeAt (e.position);
     if (n < 0)
         return;
+
+    // Right-click: host parameter context menu for the node's gain, never a
+    // drag or an automation gesture (mirrors the knob behaviour).
+    if (e.mods.isRightButtonDown())
+    {
+        showHostMenu (n, e);
+        return;
+    }
+    if (! e.mods.isLeftButtonDown())
+        return;
+
     dragNode = n;
     dragStartX = e.position.x;
     dragStartY = e.position.y;
@@ -588,9 +608,19 @@ void SpectrumView::mouseDown (const juce::MouseEvent& e)
     repaint();
 }
 
+void SpectrumView::showHostMenu (int node, const juce::MouseEvent& e)
+{
+    if (gainParams[node] == nullptr)
+        return;
+    if (auto* editor = findParentComponentOfClass<juce::AudioProcessorEditor>())
+        if (auto* host = editor->getHostContext())
+            if (auto menu = host->getContextMenuForParameter (gainParams[node]))
+                menu->showNativeMenu (e.getEventRelativeTo (editor).getPosition());
+}
+
 void SpectrumView::mouseDrag (const juce::MouseEvent& e)
 {
-    if (dragNode < 0)
+    if (dragNode < 0 || ! e.mods.isLeftButtonDown())
         return;
     // Vertical: gain in dB, 1:1 with the curve scale. Horizontal: fine detune,
     // only while Shift is held - a plain horizontal move must never detune.
@@ -599,17 +629,24 @@ void SpectrumView::mouseDrag (const juce::MouseEvent& e)
                                      dragStartGainDb + (dragStartY - e.position.y) * dbPerPx);
     setParamValue (gainParams[dragNode], gainDb);
 
-    if (e.mods.isShiftDown())
+    const bool shiftDown = e.mods.isShiftDown();
+    if (shiftDown && ! fineShiftDown)
     {
+        // (Re-)anchor on every Shift press: releasing Shift, moving sideways
+        // and pressing it again must not jump from the stale anchor.
         if (! fineGestureActive)
         {
             fineGestureActive = true;
             if (fineParams[dragNode] != nullptr)
                 fineParams[dragNode]->beginChangeGesture();
-            // Re-anchor here: no jump from the pixels moved before Shift.
-            dragStartX = e.position.x;
-            dragStartFineCt = paramValue (fineParams[dragNode]);
         }
+        dragStartX = e.position.x;
+        dragStartFineCt = paramValue (fineParams[dragNode]);
+    }
+    fineShiftDown = shiftDown;
+
+    if (shiftDown)
+    {
         const float fineCt = clampParam (fineParams[dragNode],
                                          dragStartFineCt + (e.position.x - dragStartX) * fineCentsPerPx);
         setParamValue (fineParams[dragNode], fineCt);
@@ -628,6 +665,7 @@ void SpectrumView::mouseUp (const juce::MouseEvent&)
             fineParams[dragNode]->endChangeGesture();
         fineGestureActive = false;
     }
+    fineShiftDown = false;
     dragNode = -1;
     repaint();
 }

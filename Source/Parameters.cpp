@@ -170,6 +170,18 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     layout.add (std::make_unique<AudioParameterBool> (
         ParameterID { ids::squashTrigPitch, 1 }, "Squash Pitch Trig", false));
 
+    // v0.18, appended last: RESONATOR harmonic spread - keeps the real
+    // harmonic series (non-chord partials included) but re-places every
+    // harmonic h into its own octave band, so partials of different notes
+    // cannot pile up in one octave region. Overrides ALL OCT when both are on.
+    layout.add (std::make_unique<AudioParameterBool> (
+        ParameterID { ids::harmSpread, 1 }, "Harmonic Spread", false));
+
+    // v0.18, appended last: match the wet path loudness to the dry input
+    // (slow trimmed compensation, +/-24 dB guard)
+    layout.add (std::make_unique<AudioParameterBool> (
+        ParameterID { ids::autoGain, 1 }, "Auto Gain", false));
+
     return layout;
 }
 

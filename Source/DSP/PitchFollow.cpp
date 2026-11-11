@@ -26,7 +26,11 @@ void PitchFollowEngine::prepare (double sampleRate, int maxBlockSize)
 
     // Anti-alias one-pole at ~4 kHz: below the fs/4 Nyquist (6 kHz at 48k)
     // enough for pitch tracking (the autocorrelation only needs the fundamental).
-    lpA = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * kLpCutoffHz / (float) fs);
+    // Low sample rates: the cutoff must also stay under the decimated
+    // Nyquist (fs/8) or the x4 decimation folds everything above it into
+    // the analysis band (4 kHz at fs = 8k sits right at that Nyquist).
+    const float lpHz = juce::jmin (kLpCutoffHz, 0.1f * (float) fs);
+    lpA = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * lpHz / (float) fs);
     lpZ = 0.0f;
     decimPhase = 0;
 
@@ -155,13 +159,24 @@ void PitchFollowEngine::runDetection() noexcept
     for (int i = 0; i < kWindow; ++i)
         linBuf[i] = window[(windowPos + i) & kWindowMask];
 
-    // window energy (silence gate)
+    // window energy (silence gate) + peak-to-peak (constant-window gate)
     float energy = 0.0f;
+    float wMin = 0.0f, wMax = 0.0f;
     for (int i = 0; i < kWindow; ++i)
-        energy += linBuf[i] * linBuf[i];
+    {
+        const float v = linBuf[i];
+        energy += v * v;
+        if (i == 0) { wMin = wMax = v; }
+        else        { wMin = juce::jmin (wMin, v); wMax = juce::jmax (wMax, v); }
+    }
     const float rms = std::sqrt (energy / (float) kWindow);
 
-    if (rms < kSilenceRms)
+    // A DC window with |offset| >= kSilenceRms passes the rms gate but makes
+    // the NSDF identically 1.0: no local maxima, the fallback picker latches
+    // the smallest lag at max confidence. Gate on peak-to-peak RELATIVE to the
+    // rms as well: a real tone has p2p ~= 2.8 * rms, a DC-dominated window
+    // (offset >> signal) has p2p << rms. Treat it exactly like the rms gate.
+    if (rms < kSilenceRms || wMax - wMin < juce::jmax (1.0e-3f, 0.05f * rms))
     {
         // silence accumulates; after > 1 s the lock is dropped so the
         // processor falls back to the static chord
@@ -174,6 +189,7 @@ void PitchFollowEngine::runDetection() noexcept
             candidateSec = 0.0;
             activeF0 = 0.0;
             activeConf = 0.0;
+            pcHoldSec = 0.0;   // no lock to pin: a stale hold would delay the re-lock
         }
         return;
     }

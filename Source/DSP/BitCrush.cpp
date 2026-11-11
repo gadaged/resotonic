@@ -37,7 +37,10 @@ void BitCrushEngine::process (juce::AudioBuffer<float>& buffer)
                         numChannels > 1 ? buffer.getWritePointer (1) : nullptr };
 
     const float fsF = (float) fs;
-    const bool transparent = bitsT >= 15.0f && rateT >= fsF * 0.98f;
+    // The rate knob tops out at 48 kHz = "Nyquist hold": at fs > ~49 kHz the
+    // 0.98*fs gate is unreachable and the stage would never be transparent,
+    // so cap the threshold at the knob maximum.
+    const bool transparent = bitsT >= 15.0f && rateT >= juce::jmin (fsF * 0.98f, 47999.0f);
 
     for (int i = 0; i < numSamples; ++i)
     {
@@ -64,6 +67,8 @@ void BitCrushEngine::process (juce::AudioBuffer<float>& buffer)
                 if (holdPhase[ch] >= 1.0f)
                 {
                     holdPhase[ch] -= 1.0f;
+                    if (holdPhase[ch] >= 1.0f)   // rate > fs: wrap the excess so the state stays bounded
+                        holdPhase[ch] = std::fmod (holdPhase[ch], 1.0f);
                     held[ch] = x;
                 }
 

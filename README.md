@@ -22,7 +22,7 @@ Feed it white noise, rain, ambience, drums — and it sings the harmony you pick
 - **HARMONY**: Key + Octave + Scale + Chord template. **TARGET** decides what resonates:
   `Chord` — the 4 chord slots (root / 3rd / 5th / 7th, each with its own controls),
   `Scale` — every degree of the scale at once, `Chromatic` — all 12 semitones.
-- **CHORD SOURCE** (= follow): `Off` — static harmony; `Audio` — the built-in pitch follower
+- **FOLLOW**: `Off` — static harmony; `Audio` — the built-in pitch follower
   retunes the chord to whatever you feed in (monophonic material works best; route a track
   through **Sidechain** to follow it instead of the main input); `MIDI` — notes played into
   the plugin (see routing note below).
@@ -33,7 +33,9 @@ Feed it white noise, rain, ambience, drums — and it sings the harmony you pick
   detune, mouse wheel for spread.
 - **RESONATOR**: OVERTONES (extra gain for harmonics 2..N), HARMONICS (1..10 per note),
   ROLLOFF (how fast overtones fade, dB/oct), BANDWIDTH (resonance width in semitones),
-  ALL OCT (global octave-series switch).
+  ALL OCT (global octave-series switch) and HS (harmonic spread: every harmonic lands in
+  its own octave band — keeps the real overtone colour, kills the mid/high pile-up when
+  many notes are active).
 - **SQUASH**: presses the resonant peaks into a ceiling — the body of the sound stays, the
   peaks bend into harmonics. DRIVE feeds more signal in, SHAPE morphs soft ↔ hard clip,
   BIAS skews it (saw-like even harmonics), MAKEUP trims the level afterwards. The press
@@ -62,27 +64,32 @@ Alternatively use FOLLOW = Audio (no setup) or the Sidechain bus.
 
 | Section | Parameter | Range | Default |
 |---|---|---|---|
-| Harmony | Key / Octave / Scale / Chord / Target | C..B / 1..6 / 15 scales / 9 templates / Chord-Scale-Chromatic | C / 3 / Major / Minor / Chord |
+| Harmony | Key / Octave / Scale / Chord / Target | C..B / 1..6 / 15 scales / 10 templates / Chord-Scale-Chromatic | C / 3 / Major / Minor / Chord |
 | Chord Source | Follow | Off / Audio (+ MIDI via routing) | Off |
 | Notes ×4 | Gain / All Oct | ±24 dB / on-off | 0 dB / off |
-| Resonator | Overtones / Harmonics / Rolloff / Bandwidth / All Oct | ±24 dB / 1..10 / 0..24 dB/oct / 0.3..3 st / on-off | 0 / 6 / 0 / 1.0 / off |
+| Resonator | Overtones / Harmonics / Rolloff / Bandwidth / All Oct / Spread | ±24 dB / 1..10 / 0..24 dB/oct / 0.3..3 st / on-off / on-off | 0 / 6 / 0 / 1.0 / off / off |
 | Squash | Drive / Squash / Shape / Bias / Makeup | 0..24 dB / 0..36 dB / 0..1 / ±1 / 0..24 dB | 0 / 0 / 0.3 / 0 / 0 |
 | | Sync / Rate / Attack / Release | Free,BPM,Note / 4/1..1/16T / 1..200 ms / 10..2000 ms | Free / 1/8 / 10 / 150 |
 | Bitcrush | On / Bits / Rate / Mix / Position | on-off / 1..16 (16=off) / 500..48000 Hz / 0..100 % / Pre,Post | off / 16 / 48000 / 0 / Pre |
 | Filter | Type / Freq / Res | Off,LP,HP,BP / 20..20000 Hz / 0.5..8 | Off / 20000 / 0.71 |
-| Output | Mix / Output | 0..100 % / ±24 dB | 100 % / 0 |
+| Output | Mix / Output / Auto Gain | 0..100 % / ±24 dB / on-off | 100 % / 0 / off |
 
 FINE detune (±50 cents) and SPREAD (width multiplier) per note are edited on the spectrum
-handles; all 47 parameters are automatable. The factory `Default` preset equals the
-fresh-plugin state — fully transparent.
+handles (right-click a handle for the host automation menu); all 51 parameters are
+automatable. The factory `Default` preset equals the fresh-plugin state — fully transparent.
 
-## Presets (30)
+## Presets (34)
 
 Default · Warm Body · Vocal Air · Glass Shimmer · Pentatonic Space · Tape Squash · Follow Maj7 ·
 GameBoy Rain · Notch Sculpt · Octave Bloom · Air HP · Low Drone LP · Pump 1/16 · Sine To Saw ·
 Formant Voice · Bell Tree · Chip Arp · Bass Eroder · Glass Sky · Slow Press · Sidechain Feel ·
-Notch EQ Key · Rain Choir · Bit Drone · **White Rain · Noise Soprano · Chromatic Wash ·
-Noise Bass · Sine To Square · Kick Tuner**
+Notch EQ Key · Rain Choir · Bit Drone ·
+White Rain · Noise Soprano · Chromatic Wash · Noise Bass · Sine To Square · Kick Tuner ·
+**Noise Organ · Pulse Wash · Tuned Room · Bit Storm**
+
+The last four are built for noise material specifically: pure-resonance organ from any
+noise (Noise Organ), BPM-pumped chromatic wash (Pulse Wash), a "tuned room" that keeps the
+source and adds narrow pentatonic rings (Tuned Room), and a crushed chip-choir (Bit Storm).
 
 ## Automation ideas
 
@@ -121,7 +128,9 @@ cmake --build build --config Release
 
 Artefacts: `build\Resotonic_artefacts\Release\VST3\Resotonic.vst3` (auto-copied to
 `%LOCALAPPDATA%\Programs\Common\VST3\`), Standalone exe next to it, offline test suite in
-`tests\build_and_run.cmd` (17 cases, 70+ assertions).
+`tests\build_and_run.cmd` (24 case groups, 98 assertions) and `tests\preset_check.ps1`
+(34 presets × 51 params). CI builds and runs both on every push (GitHub Actions,
+`windows-latest`).
 
 ## Roadmap
 
@@ -131,4 +140,8 @@ Artefacts: `build\Resotonic_artefacts\Release\VST3\Resotonic.vst3` (auto-copied 
 
 ## License
 
-MIT (pick whatever you prefer before publishing).
+Released under the **GNU AGPL-3.0** (see `LICENSE`). The plugin is free and open source —
+if it earns a spot in your tracks, donations are appreciated:
+
+> 💛 Support: <!-- TODO: вставь свою ссылку (Boosty / Patreon / ЮMoney) -->
+> [donate link coming soon]

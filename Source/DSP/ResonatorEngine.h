@@ -46,6 +46,13 @@ public:
             perNoteOct[n] = perNoteAllOct[n];
     }
 
+    // v0.18 harmonic spread: keeps the real harmonic series (including the
+    // non-chord partials) but re-places every harmonic h into its own octave
+    // band, so partials of different notes can never stack inside one octave
+    // region (no mid/high gain bump). Overrides the AO mapping when both are
+    // on (AO's octave series is the spread series with the ratio flattened).
+    void setHarmonicSpread (bool on) noexcept { harmSpread = on; }
+
     void process (juce::AudioBuffer<float>& buffer, const ControlSnapshot& cs, SnapshotPublisher& pub);
 
 private:
@@ -56,16 +63,44 @@ private:
     float  chainIn2[2] = {};           // a re-entering first band's state warm (no click)
     float  glideFreq[kMaxSlots]  = {}; // smoothed slot base frequencies (log-domain glide)
     float  glideQ[kMaxSlots]     = {}; // smoothed per-slot Q (per-slot width multipliers)
-    // octave-series mode switching / layout changes: brief silence cooldown
-    int    modeCooldown[kMaxSlots]     = {};   // chunks left to hold the slot silent
-    bool   prevEffAllOct[kMaxSlots]    = {};   // last block's effective mode
+    float  residualSm = 1.0f;          // smoothed residual mix (block-rate steps would zipper)
+    // octave-series mode switching / layout changes: brief silence cooldown.
+    // The bands sound at activeOctMode while fading out; when the cooldown
+    // expires, pendingOctMode is adopted in one step (jump while inaudible).
+    int    modeCooldown[kMaxSlots]     = {};   // samples left to hold the slot faded out
+    bool   activeOctMode[kMaxSlots]    = {};   // mode the bands currently sound at
+    bool   pendingOctMode[kMaxSlots]   = {};   // mode to adopt once the cooldown expires
+    int    modeSwitchSamples = 0;              // cooldown length (6 smoothing taus, from fs)
     int    prevNumSlots = 0;                   // last block's layout (global cooldown trigger)
     int    prevHarmMax  = 0;
     int    audioBandTop = 0;                   // bands [0, audioBandTop) are in the series chain
-    static constexpr int kModeCooldownChunks = 32;
+    static constexpr float kModeFadeTaus = 6.0f;   // fadeout length in smoothing taus
     double currentSampleRate     = 44100.0;
     bool   allOct = false;             // harmonic h sits at f * 2^(h-1) instead of f * h (all slots)
     bool   perNoteOct[kMaxSlots] = {};// same, per chord note slot (global switch ORs in)
+    bool   harmSpread = false;         // v0.18: every harmonic into its own octave band
+
+    // allOct multipliers: harmonic h sits at f * 2^(h-1) (index 0 = fundamental)
+    static constexpr float kOctMult[kMaxHarmonics] =
+        { 1.0f, 2.0f, 4.0f, 8.0f, 16.0f, 32.0f, 64.0f, 128.0f, 256.0f, 512.0f };
+
+    // Band frequency for harmonic h of a slot at base f. Normal: f*h; octave
+    // series (octMode): f*2^(h-1); spread: f*2^(h-1)*r(h) with the octave-
+    // reduced ratio r = h/2^floor(log2 h) in [1,2) - the partial keeps its
+    // harmonic colour (3f -> 6f stays a fifth, 5f -> 20f a major third) and
+    // every harmonic owns one octave band, so partials cannot stack.
+    static float bandFreq (float f, int h, bool octMode, bool spread) noexcept
+    {
+        if (spread)
+        {
+            int shift = 0;
+            for (int hh = h; hh >= 2; hh >>= 1)
+                ++shift;                                       // shift = floor(log2 h)
+            const float r = (float) h / (float) (1 << shift);
+            return f * std::ldexp (r, h - 1);                  // r * 2^(h-1)
+        }
+        return f * (octMode ? kOctMult[h - 1] : (float) h);
+    }
 };
 
 } // namespace tr

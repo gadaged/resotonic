@@ -1,0 +1,27 @@
+# Normalize line endings: LF in the repo, native on checkout.
+* text=auto
+
+# Windows scripts and manifests must keep CRLF.
+*.cmd   text eol=crlf
+*.bat   text eol=crlf
+*.ps1   text eol=crlf
+*.manifest text eol=crlf
+*.sln   text eol=crlf
+*.vcxproj text eol=crlf
+*.filters text eol=crlf
+
+# Sources / data are LF everywhere.
+*.h     text eol=lf
+*.cpp   text eol=lf
+*.xml   text eol=lf
+*.yml   text eol=lf
+*.yaml  text eol=lf
+CMakeLists.txt text eol=lf
+VERSION text eol=lf
+
+# Binaries.
+*.png   binary
+*.jpg   binary
+*.exe   binary
+*.obj   binary
+*.vst3  binary

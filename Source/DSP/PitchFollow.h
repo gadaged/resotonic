@@ -123,7 +123,9 @@ private:
     static constexpr float kLpCutoffHz     = 4000.0f;
 
     double fs = 48000.0;
-    int    lagMin = 12, lagMax = 218;   // NSDF lag range (55..1000 Hz at fs/4)
+    int    lagMin = 12, lagMax = 218;   // NSDF lag range (55..1000 Hz at fs/4;
+                                        // at 192 kHz the kWindow/2 cap lifts the
+                                        // low-f0 floor to ~94 Hz silently)
 
     float lpZ = 0.0f;                   // one-pole anti-alias filter state
     float lpA = 0.4f;                   // filter coefficient (from fs in prepare)

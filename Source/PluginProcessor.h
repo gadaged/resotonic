@@ -105,6 +105,8 @@ private:
     std::atomic<float>* allOctSeventhParam = nullptr;
     std::atomic<float>* squashOnParam   = nullptr;
     std::atomic<float>* crushOnParam    = nullptr;
+    std::atomic<float>* harmSpreadParam = nullptr;
+    std::atomic<float>* autoGainParam   = nullptr;
 
     tr::ResonatorEngine engine;
     tr::SquashEngine squash;
@@ -119,6 +121,10 @@ private:
     int   dryPos = 0;
     juce::AudioBuffer<float> followMono;     // mono downmix tap for the audio pitch follower
     juce::SmoothedValue<float> mixGain, outputGain;
+    // v0.18 auto gain: wet-path trim (linear), smoothed per sample towards a
+    // per-block recomputed target; rides only the wet branch of the mix
+    float autoTrimLin = 1.0f;
+    float autoTrimTargetLin = 1.0f;
 
     static constexpr int kHeldCapacity = 16;
     int heldNotes[kHeldCapacity] = {};       // LIFO stack, top = most recent note

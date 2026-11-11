@@ -7,7 +7,7 @@ namespace tr
 
 namespace
 {
-constexpr int kNumPresets = 30;
+constexpr int kNumPresets = 34;
 
 // Resource names as produced by juce_add_binary_data ('.' and other
 // non-alphanumeric characters are replaced with '_').
@@ -16,7 +16,8 @@ constexpr const char* kPresetNames[kNumPresets] =
       "GameBoy Rain", "Notch Sculpt", "Octave Bloom", "Air HP", "Low Drone LP", "Pump 1/16", "Sine To Saw",
       "Formant Voice", "Bell Tree", "Chip Arp", "Bass Eroder", "Glass Sky", "Slow Press", "Sidechain Feel",
       "Notch EQ Key", "Rain Choir", "Bit Drone",
-      "White Rain", "Noise Soprano", "Chromatic Wash", "Noise Bass", "Sine To Square", "Kick Tuner" };
+      "White Rain", "Noise Soprano", "Chromatic Wash", "Noise Bass", "Sine To Square", "Kick Tuner",
+      "Noise Organ", "Pulse Wash", "Tuned Room", "Bit Storm" };
 constexpr const char* kPresetResources[kNumPresets] =
     { "Default_xml", "WarmBody_xml", "VocalAir_xml", "GlassShimmer_xml", "PentatonicSpace_xml", "TapeSquash_xml",
       "FollowMaj7_xml", "GameBoyRain_xml", "NotchSculpt_xml", "OctaveBloom_xml", "AirHP_xml", "LowDroneLP_xml",
@@ -24,7 +25,8 @@ constexpr const char* kPresetResources[kNumPresets] =
       "FormantVoice_xml", "BellTree_xml", "ChipArp_xml", "BassEroder_xml", "GlassSky_xml", "SlowPress_xml",
       "SidechainFeel_xml", "NotchEQKey_xml", "RainChoir_xml", "BitDrone_xml",
       "WhiteRain_xml", "NoiseSoprano_xml", "ChromaticWash_xml", "NoiseBass_xml", "SineToSquare_xml",
-      "KickTuner_xml" };
+      "KickTuner_xml",
+      "NoiseOrgan_xml", "PulseWash_xml", "TunedRoom_xml", "BitStorm_xml" };
 }
 
 PresetManager::PresetManager (juce::AudioProcessorValueTreeState& state)
@@ -56,6 +58,13 @@ void PresetManager::applyPreset (int index)
             apvts.replaceState (tree);   // message thread only (GUI preset selector)
             current = index;             // only after the state actually applied
         }
+    }
+    else
+    {
+        // resource names in kPresetResources must stay in sync with
+        // CMakeLists.txt SOURCES; a missing entry would otherwise make the
+        // combo item a silent no-op
+        jassertfalse;
     }
 }
 
