@@ -40,9 +40,11 @@
 // held chords cannot machine-gun the envelope).
 // Built standalone with cl + JUCE sources; NOT part of the plugin CMake.
 
+#include <algorithm>
 #include <cmath>
 #include <chrono>
 #include <cstdio>
+#include <limits>
 #include <string>
 #include <utility>
 #include <vector>
@@ -1949,6 +1951,151 @@ int main()
         // never fires for it (by design); the 330 Hz stage (pc 9 -> 4) does.
         report ("octave stage: no retrig (same pc); 330 Hz change retrigs", count >= 2,
                 "count=" + std::to_string (count));
+    }
+
+    // --- case Z: audit regression pack (v0.18) - the fixes from the two audit
+    // passes get permanent guards so they can never silently regress ---
+    {
+        std::printf ("\nCase Z: audit regression pack (BPM chunks, NaN, DC, AO switch, templates)\n");
+
+        // Z1: BPM retrigs with an oversized block: 4097 samples = kMaxWorkBlock
+        // + 1, so every block is processed as chunk 4096 + chunk 1. The chunked
+        // BPM phase must see every period boundary exactly once. Pre-0.18 bug:
+        // chunk 2 re-scanned the block's first position, firing a spurious
+        // second retrig at every boundary landing in chunk 1 (and the pump
+        // envelope shows it immediately at the block tail).
+        {
+            SquashEngine squash;
+            squash.prepare (kFs, 4097);
+            squash.setParams (6.0f, 18.0f, 1.0f, 0.0f, 0.0f, /*sync=*/ 1, /*rate=*/ 2,   // BPM, 1/1
+                              10.0f, 50.0f, /*on=*/ true);
+            juce::AudioBuffer<float> buf (1, 4097);
+            const int beat = kFs / 2;                      // 1 beat at 120 BPM = 24000 samples
+            const int period = 4 * beat;                   // "1/1" = 1 whole note = 4 beats (kRateBeats[2])
+            const int total = 3 * period;                  // boundaries at 96000 and 192000
+            std::vector<float> tone ((size_t) total);
+            for (int i = 0; i < total; ++i)
+                tone[(size_t) i] = 0.3f * std::sin (juce::MathConstants<double>::twoPi * 220.0 * i / kFs);
+            int count = 0;
+            long long prevIdx = -1;
+            bool monotonic = true;
+            std::string trace;
+            for (int start = 0; start < total; start += 4097)
+            {
+                const int chunk = juce::jmin (4097, total - start);
+                buf.copyFrom (0, 0, tone.data() + start, chunk);
+                buf.clear (0, chunk, 4097 - chunk);
+                const double ppq = (double) start / (double) beat;
+                squash.process (buf, false, false, 120.0, ppq, true);
+                const long long idx = squash.getPeriodIdxForTest();
+                trace += " " + std::to_string (idx);
+                if (idx < prevIdx)
+                    monotonic = false;               // old bug: chunk 2 re-scanned backwards
+                if (idx > prevIdx)
+                    ++count;
+                prevIdx = idx;
+            }
+            // 4 distinct phase indices (initial period + 3 boundary crossings),
+            // strictly monotonic: the old chunk-2 bug re-read earlier positions
+            // and would jump the sequence back at every chunk-1 boundary
+            report ("BPM sync, 4097-sample blocks: phase idx monotonic, 3 boundary crossings",
+                    monotonic && count == 4 && prevIdx == 3,
+                    "count=" + std::to_string (count) + " kFs=" + std::to_string ((int) kFs)
+                        + " period=" + std::to_string (period) + " idx:" + trace);
+        }
+
+        // Z2: NaN host automation must never reach the audio - the sanitiser
+        // replaces non-finite parameter values with neutral defaults.
+        {
+            TonalResonatorAudioProcessor proc;
+            proc.prepareToPlay (kFs, kBlock);
+            const float qnan = std::numeric_limits<float>::quiet_NaN();
+            for (const char* id : { "gainRoot", "overtones", "width", "mix", "output", "drive" })
+                if (auto* p = proc.apvts.getRawParameterValue (id))
+                    p->store (qnan);
+            juce::AudioBuffer<float> buf (2, kBlock);
+            juce::MidiBuffer midi;
+            bool hadNaN = false;
+            for (int b = 0; b < 8 && ! hadNaN; ++b)
+            {
+                for (int ch = 0; ch < 2; ++ch)
+                    for (int i = 0; i < kBlock; ++i)
+                        buf.getWritePointer (ch)[i] =
+                            0.3f * std::sin (juce::MathConstants<double>::twoPi * 220.0 * (b * kBlock + i) / kFs);
+                proc.processBlock (buf, midi);
+                for (int ch = 0; ch < 2 && ! hadNaN; ++ch)
+                {
+                    std::vector<float> v (buf.getReadPointer (ch), buf.getReadPointer (ch) + kBlock);
+                    hadNaN = hasNaN (v);
+                }
+            }
+            report ("NaN parameters: output stays finite (sanitiser)", ! hadNaN,
+                    hadNaN ? "NaN reached the output" : "8 blocks clean");
+        }
+
+        // Z3: a DC window (|offset| >= silence gate, p2p = 0) is treated as
+        // silence - the pre-0.18 code locked lagMin ("f0" ~ 1000 Hz) at max
+        // confidence on any DC offset the rms gate let through.
+        {
+            PitchFollowEngine pf;
+            pf.prepare (kFs, kBlock);
+            std::vector<float> dc ((size_t) 2 * kFs, 0.05f);
+            pf.process (dc.data(), (int) dc.size());
+            report ("DC input: pitch follower never locks", pf.getPitchClass() < 0,
+                    "pc=" + std::to_string (pf.getPitchClass()));
+        }
+
+        // Z4: the octave-mode switch fades the slot out, jumps the frequencies
+        // while inaudible, then fades back in - the pre-0.18 code jumped at full
+        // gain (audible click); the first cooldown rewrite re-armed forever and
+        // was caught by exactly these assertions before release.
+        {
+            ResonatorEngine engine;
+            engine.prepare (kFs);
+            const bool noPerNoteOct[tr::kMaxNotes] = {};
+            engine.setMode (/*globalAllOct=*/ false, noPerNoteOct);
+            ControlSnapshot cs;
+            cs.numSlots = 1;
+            cs.numHarmonics = 4;
+            cs.slotFreqs[0] = 110.0f;
+            cs.slotGainsDb[0] = 6.0f;
+            cs.rolloffDbOct = 0.0f;
+            juce::AudioBuffer<float> buf (1, kBlock);
+            buf.clear();
+            SnapshotPublisher pub;
+            Snapshot snap;
+            for (int warm = 0; warm < 30; ++warm)
+                engine.process (buf, cs, pub);
+            engine.setMode (/*globalAllOct=*/ true, noPerNoteOct);
+            for (int b = 0; b < 3; ++b)
+                engine.process (buf, cs, pub);          // still fading out on the OLD positions
+            pub.read (snap);
+            const float midFreq = snap.bands[2].freq;   // h=3: old 330, new 440
+            for (int b = 0; b < 50; ++b)
+                engine.process (buf, cs, pub);          // cooldown over: jump, fade back in
+            pub.read (snap);
+            report ("AO switch: old positions while fading, new after cooldown",
+                    std::abs (midFreq - 330.0f) < 0.5f
+                        && std::abs (snap.bands[2].freq - 440.0f) < 0.5f
+                        && snap.bands[2].active,
+                    "mid=" + num (midFreq, 1) + " (want 330), end="
+                        + num (snap.bands[2].freq, 1) + " (want 440)");
+        }
+
+        // Z5: the v0.18 chord templates are permanent - semitone offsets of
+        // Dim7 / add9 / m add9 (indices 9..11; "Scale" stays the hidden tail).
+        {
+            int semis[tr::kMaxNotes];
+            tr::templateChordSemitones (9, semis);
+            const bool dim7 = semis[0] == 0 && semis[1] == 3 && semis[2] == 6 && semis[3] == 9;
+            tr::templateChordSemitones (10, semis);
+            const bool add9 = semis[0] == 0 && semis[1] == 4 && semis[2] == 7 && semis[3] == 14;
+            tr::templateChordSemitones (11, semis);
+            const bool madd9 = semis[0] == 0 && semis[1] == 3 && semis[2] == 7 && semis[3] == 14;
+            report ("chord templates: Dim7 / add9 / m add9 (v0.18)", dim7 && add9 && madd9,
+                    "Dim7=" + std::to_string (dim7) + " add9=" + std::to_string (add9)
+                        + " madd9=" + std::to_string (madd9));
+        }
     }
 
     std::printf ("\n%s (%d failure(s))\n", g_failures == 0 ? "ALL PASS" : "FAILURES PRESENT", g_failures);

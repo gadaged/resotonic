@@ -42,6 +42,12 @@ public:
 
     int getLatencySamples() const noexcept { return reportedLatency; }
 
+#if TR_OFFLINE_TEST
+    // offline harness only: direct observation of the chunked BPM phase
+    // bookkeeping (the audio path never reads it)
+    long long getPeriodIdxForTest() const noexcept { return lastPeriodIdx; }
+#endif
+
     std::atomic<float> grDb      { 0.0f };  // effective press depth (depth * envelope)
     std::atomic<float> env       { 0.0f };  // envelope value 0..1
     std::atomic<float> t         { 1.0f };  // current ceiling (linear)

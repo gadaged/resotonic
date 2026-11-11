@@ -21,3 +21,8 @@ jobs:
         shell: cmd
         working-directory: tests
         run: build_and_run.cmd
+
+      - name: Preset audit
+        shell: pwsh
+        working-directory: tests
+        run: ./preset_check.ps1

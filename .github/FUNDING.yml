@@ -1,0 +1,4 @@
+# Sponsor buttons for the repository page. GitHub Sponsors is not available
+# for Russian-resident maintainers, so the "custom" entries carry the working
+# donation links. Replace the placeholders with the real URLs before publishing.
+custom: ["https://boosty.to/PLACEHOLDER", "https://cloudtips.ru/p/PLACEHOLDER"]
