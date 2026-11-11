@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cmath>
+#include <cstring>
 
 namespace
 {
@@ -23,7 +24,7 @@ namespace
             // slimmed to fit)
             { {  10, 508, 220, 124 }, "FILTER"    },
             { { 240, 508, 400, 124 }, "BITCRUSH"  },
-            { { 650, 508, 160, 124 }, "SQUASH"    },
+            { { 650, 508, 160, 124 }, "SQUASH CURVE" },
             { { 820, 508, 130, 124 }, "OUTPUT"    },
         }};
     }
@@ -111,6 +112,35 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
         applyingPreset = false;
         persistUiTheme();   // replaceState replaced the state tree: re-write theme/accent
     };
+
+    // Prev/next pills + mouse wheel: wrap-around preset stepping through the
+    // same sequence as the combo. The box is re-synced here (dontSend) because
+    // syncPresetSelection() never rewrites an already-synced index.
+    auto stepPreset = [this] (int delta)
+    {
+        if (applyingPreset)
+            return;
+        const int kNum = processorRef.getPresetManager().getPresetNames().size();
+        const int idx = (processorRef.getPresetManager().getCurrentPreset() + delta + kNum) % kNum;
+        applyingPreset = true;  // replaceState re-enters via the attachment
+        processorRef.getPresetManager().applyPreset (idx);
+        lastSyncedPreset = processorRef.getPresetManager().getCurrentPreset();
+        applyingPreset = false;
+        presetBox.setSelectedItemIndex (idx, juce::dontSendNotification);
+        persistUiTheme();   // replaceState replaced the state tree: re-write theme/accent
+    };
+    presetBox.onWheelStep = stepPreset;
+
+    // Momentary glyph buttons (LedPill animation unused: clicks don't toggle).
+    canvas.addAndMakeVisible (presetPrevButton);
+    presetPrevButton.getProperties().set ("trGlyphButton", 1);
+    presetPrevButton.setClickingTogglesState (false);
+    presetPrevButton.onClick = [stepPreset] { stepPreset (-1); };
+
+    canvas.addAndMakeVisible (presetNextButton);
+    presetNextButton.getProperties().set ("trGlyphButton", 1);
+    presetNextButton.setClickingTogglesState (false);
+    presetNextButton.onClick = [stepPreset] { stepPreset (+1); };
 
     // Theme / accent micro-controls (persisted in applyUiTheme).
     canvas.addAndMakeVisible (themeToggle);
@@ -586,7 +616,9 @@ void TonalResonatorAudioProcessorEditor::syncPresetSelection()
 
 void TonalResonatorAudioProcessorEditor::setTooltips()
 {
-    presetBox.setTooltip ("Factory preset");
+    presetBox.setTooltip ("Factory preset - scroll to step");
+    presetPrevButton.setTooltip ("Previous preset");
+    presetNextButton.setTooltip ("Next preset");
     themeToggle.setTooltip ("Theme: dark / light");
     accentSwatch.setTooltip ("Accent colour: pick from menu");
     residualKnob.setTooltip ("Residual: level of the signal that does not resonate (100% = off)");
@@ -665,7 +697,12 @@ void EditorCanvas::paint (juce::Graphics& g)
     g.fillAll (juce::Colour (lnfRef.palette().background));
 
     for (const auto& s : getSectionLayout())
-        lnfRef.drawSectionPanel (g, s.bounds.toFloat(), s.title);
+    {
+        // OUTPUT: the AUTO pill shares the title row - keep the centred
+        // title clear of it.
+        const int titleInset = std::strcmp (s.title, "OUTPUT") == 0 ? 42 : 0;
+        lnfRef.drawSectionPanel (g, s.bounds.toFloat(), s.title, titleInset);
+    }
 }
 
 void TonalResonatorAudioProcessorEditor::paint (juce::Graphics& g)
@@ -694,7 +731,9 @@ void TonalResonatorAudioProcessorEditor::resized()
 
     titleLabel.setBounds (10, 7, 170, 26);
     subtitleLabel.setBounds (188, 4, 500, 32);
-    presetBox.setBounds (700, 8, 186, 28);
+    presetPrevButton.setBounds (700, 15, 22, 14);   // vertically centred with the box
+    presetBox.setBounds (724, 8, 138, 28);
+    presetNextButton.setBounds (864, 15, 22, 14);
     themeToggle.setBounds (892, 14, 38, 16);
     accentSwatch.setBounds (934, 14, 16, 16);
 
@@ -776,10 +815,10 @@ void TonalResonatorAudioProcessorEditor::resized()
         // (v0.18) the harmonic spread - the cell is ~80 px tall, both fit.
         allOctButton.setBounds  (juce::Rectangle<int> (a.getX() + 2 * cellW3, a.getY(),
                                   a.getWidth() - 2 * cellW3, cellH)
-                                  .withSizeKeepingCentre (49, 14).translated (0, -8));
+                                  .withSizeKeepingCentre (49, 14).translated (0, -10));
         harmSpreadButton.setBounds (juce::Rectangle<int> (a.getX() + 2 * cellW3, a.getY(),
                                     a.getWidth() - 2 * cellW3, cellH)
-                                    .withSizeKeepingCentre (49, 14).translated (0, 8));
+                                    .withSizeKeepingCentre (49, 14).translated (0, 10));
         harmonicsKnob.setBounds ({ a.getX(),              a.getY() + cellH, cellW3, cellH });
         rolloffKnob.setBounds   ({ a.getX() + cellW3,     a.getY() + cellH, cellW3, cellH });
         residualKnob.setBounds  ({ a.getX() + 2 * cellW3, a.getY() + cellH, a.getWidth() - 2 * cellW3, cellH });
