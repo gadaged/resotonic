@@ -122,7 +122,10 @@ public:
 
     // Not a LookAndFeel hook: rounded section panel with a bitmap-font title.
     // const char* title: no String allocation on the editor's paint path.
-    void drawSectionPanel (juce::Graphics& g, juce::Rectangle<float> bounds, const char* title) const;
+    // titleRightInset: shrinks the rect the title is centred in from the
+    // right (room for a control in the title row, e.g. the AUTO pill).
+    void drawSectionPanel (juce::Graphics& g, juce::Rectangle<float> bounds, const char* title,
+                           int titleRightInset = 0) const;
 
     // Built-in 5x7 bitmap font ("pixel letters"). One fillRect per horizontal
     // pixel run; the const char* overloads keep paint() allocation-free.

@@ -59,10 +59,12 @@ namespace
         { 0x04, 0x02, 0x01, 0x01, 0x01, 0x02, 0x04 }, // )
         { 0x0E, 0x08, 0x08, 0x08, 0x08, 0x08, 0x0E }, // [
         { 0x0E, 0x02, 0x02, 0x02, 0x02, 0x02, 0x0E }, // ]
+        { 0x02, 0x04, 0x08, 0x10, 0x08, 0x04, 0x02 }, // <
+        { 0x08, 0x04, 0x02, 0x01, 0x02, 0x04, 0x08 }, // >
     };
 
-    constexpr const char* kGlyphIndex = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/%#.-+()[]";
-    static_assert (sizeof (kPixelGlyphs) / sizeof (kPixelGlyphs[0]) == 47,
+    constexpr const char* kGlyphIndex = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/%#.-+()[]<>";
+    static_assert (sizeof (kPixelGlyphs) / sizeof (kPixelGlyphs[0]) == 49,
                    "pixel glyph table out of sync with kGlyphIndex");
 
     const uint8_t* glyphForChar (juce::juce_wchar ch) noexcept
@@ -376,7 +378,7 @@ void TonalLookAndFeel::drawLabel (juce::Graphics& g, juce::Label& label)
 }
 
 void TonalLookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleButton& button,
-                                         bool, bool)
+                                         bool over, bool)
 {
     const auto r = button.getLocalBounds().toFloat().reduced (1.0f);
     const bool on = button.getToggleState();
@@ -460,6 +462,23 @@ void TonalLookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleButton& 
         return;
     }
 
+    if (static_cast<int> (props.getWithDefault ("trGlyphButton", 0)) != 0)
+    {
+        // Micro momentary button (preset prev/next): a small well with a frame
+        // border, the pixel glyph centred; border + glyph warm to the accent
+        // on hover.
+        const auto frameCol = (over ? juce::Colour (pal.accent)
+                                    : juce::Colour (pal.frame)).withMultipliedAlpha (dim);
+        const auto textCol  = (over ? juce::Colour (pal.accent)
+                                    : juce::Colour (pal.text)).withMultipliedAlpha (dim);
+        g.setColour (juce::Colour (pal.inset).withMultipliedAlpha (dim));
+        g.fillRoundedRectangle (r, 3.0f);
+        g.setColour (frameCol);
+        g.drawRoundedRectangle (r.reduced (0.5f), 3.0f, 1.0f);
+        drawPixelTextCentred (g, r, button.getButtonText(), 1.0f, textCol);
+        return;
+    }
+
     const float corner = juce::jmin (r.getWidth(), r.getHeight()) * 0.5f;
 
     g.setColour ((on ? juce::Colour (pal.accent).withAlpha (0.25f)
@@ -474,13 +493,16 @@ void TonalLookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleButton& 
 }
 
 void TonalLookAndFeel::drawSectionPanel (juce::Graphics& g, juce::Rectangle<float> bounds,
-                                         const char* title) const
+                                         const char* title, int titleRightInset) const
 {
     g.setColour (juce::Colour (pal.panel));
     g.fillRoundedRectangle (bounds, 6.0f);
     g.setColour (juce::Colour (pal.frame));
     g.drawRoundedRectangle (bounds.reduced (0.5f), 6.0f, 1.0f);
 
-    const auto titleRect = bounds.removeFromTop ((float) sectionTitleHeight);
+    // titleRightInset: room for a control in the title row (OUTPUT's AUTO
+    // pill) - the title is centred in the rect remaining right of it.
+    const auto titleRect = bounds.removeFromTop ((float) sectionTitleHeight)
+                               .withTrimmedRight ((float) titleRightInset);
     drawPixelTextCentred (g, titleRect, title, 2.0f, juce::Colour (pal.muted));
 }

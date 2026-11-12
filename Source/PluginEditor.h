@@ -217,6 +217,28 @@ private:
 };
 
 //==============================================================================
+// Preset combo with wheel stepping: scroll up = next, down = previous, only
+// while the popup is closed (the open menu scrolls itself). The editor
+// installs onWheelStep, so stepping reuses the same apply path as the
+// prev/next pills.
+class PresetBox : public juce::ComboBox
+{
+public:
+    PresetBox() = default;
+
+    std::function<void (int delta)> onWheelStep;
+
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& wheel) override
+    {
+        if (onWheelStep == nullptr || isPopupActive() || wheel.deltaY == 0.0f)
+            return;
+        onWheelStep (wheel.deltaY > 0.0f ? 1 : -1);
+    }
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PresetBox)
+};
+
+//==============================================================================
 // RESOTONIC editor. The whole content is laid out at a fixed 960x640 design
 // size and mapped to the actual window with a scale transform, so the window
 // can be resized freely (bottom-right corner grip) between 0.75x and 2.5x.
@@ -267,7 +289,9 @@ private:
     // Header: pixel title, subtitle, presets, theme / accent micro-controls.
     PixelTitle titleLabel;
     juce::Label subtitleLabel;
-    juce::ComboBox presetBox;
+    PresetBox presetBox;
+    LedPill presetPrevButton { "<" };   // preset stepping pills flanking the combo
+    LedPill presetNextButton { ">" };
     ThemeToggle themeToggle { lnf };
     AccentSwatch accentSwatch;
 
