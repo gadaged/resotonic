@@ -67,23 +67,11 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
     setOpaque (true);
     setLookAndFeel (&lnf);
 
-    // Per-user UI settings (theme/accent): stored outside the project so the
-    // look survives across projects and hosts. State properties remain as a
-    // fallback for the very first run (see persistUiTheme).
-    juce::PropertiesFile::Options opts;
-    opts.applicationName = "Resotonic";
-    opts.folderName      = "Resotonic";
-    opts.filenameSuffix  = ".settings";
-    appProperties.setStorageParameters (opts);
-
-    // Applied first, so every control's first paint already uses them.
-    auto* uiProps = appProperties.getUserSettings();
-    const int globalTheme  = uiProps->getIntValue ("theme", -1);
-    const int globalAccent = trgui::accentIndexFromName (uiProps->getValue ("accentName"));
-    const bool light  = globalTheme >= 0 ? (globalTheme != 0)
-                                         : ((int) processorRef.apvts.state.getProperty ("theme", 0) != 0);
-    const int accent  = globalAccent >= 0 ? globalAccent : resolveAccentFromState();
-    lnf.applyUiTheme (light, accent);
+    // Persisted theme / accent (state properties written by applyUiTheme):
+    // per-INSTANCE storage - every plugin window keeps its own look, and a
+    // project reload restores exactly what that instance was saved with.
+    lnf.applyUiTheme ((int) processorRef.apvts.state.getProperty ("theme", 0) != 0,
+                      resolveAccentFromState());
 
     // All controls live in the canvas (see EditorCanvas) - the editor itself
     // only paints the letterbox background and hosts the resize grip.
@@ -97,9 +85,28 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
     canvas.addAndMakeVisible (subtitleLabel);
 
     presetBox.setJustificationType (juce::Justification::centredLeft);
-    presetBox.addItemList (processorRef.getPresetManager().getPresetNames(), 1);
-    presetBox.setSelectedItemIndex (processorRef.getPresetManager().getCurrentPreset(),
-                                    juce::dontSendNotification);
+    // Factory presets grouped by family: section headings occupy no selectable
+    // id, and every preset keeps the stable item id (preset index + 1), so the
+    // selection mapping never depends on how many headings exist.
+    {
+        const auto names = processorRef.getPresetManager().getPresetNames();
+        auto addFamily = [&] (const char* heading, int from, int to)   // [from, to)
+        {
+            presetBox.addSectionHeading (heading);
+            for (int i = from; i < to; ++i)
+                presetBox.addItem (names[i], i + 1);
+        };
+        addFamily ("DEFAULT",    0,  1);
+        addFamily ("BODIES",     1,  7);
+        addFamily ("TEXTURE",    7, 12);
+        addFamily ("DYNAMIC",   12, 20);
+        addFamily ("SURGICAL",  20, 24);
+        addFamily ("NOISE",     24, 34);
+        addFamily ("CHIPTUNE",  34, 38);
+        addFamily ("SQUASH",    38, 41);
+        presetBox.setSelectedId (processorRef.getPresetManager().getCurrentPreset() + 1,
+                                 juce::dontSendNotification);
+    }
     lastSyncedPreset = processorRef.getPresetManager().getCurrentPreset();
     canvas.addAndMakeVisible (presetBox);
     presetBox.onChange = [this]
@@ -107,7 +114,7 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
         if (applyingPreset)
             return;
         applyingPreset = true;  // replaceState re-enters via the attachment
-        processorRef.getPresetManager().applyPreset (presetBox.getSelectedItemIndex());
+        processorRef.getPresetManager().applyPreset (presetBox.getSelectedId() - 1);
         lastSyncedPreset = processorRef.getPresetManager().getCurrentPreset();
         applyingPreset = false;
         persistUiTheme();   // replaceState replaced the state tree: re-write theme/accent
@@ -126,7 +133,7 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
         processorRef.getPresetManager().applyPreset (idx);
         lastSyncedPreset = processorRef.getPresetManager().getCurrentPreset();
         applyingPreset = false;
-        presetBox.setSelectedItemIndex (idx, juce::dontSendNotification);
+        presetBox.setSelectedId (idx + 1, juce::dontSendNotification);
         persistUiTheme();   // replaceState replaced the state tree: re-write theme/accent
     };
     presetBox.onWheelStep = stepPreset;
@@ -436,23 +443,11 @@ void TonalResonatorAudioProcessorEditor::applyUiTheme (bool lightTheme, int acce
 
 void TonalResonatorAudioProcessorEditor::persistUiTheme()
 {
-    const int themeLight = lnf.isLightTheme() ? 1 : 0;
-    const juce::String accentName (trgui::kAccents[lnf.getAccentIndex()].name);
-
     auto& state = processorRef.apvts.state;
-    state.setProperty ("theme", themeLight, nullptr);
+    state.setProperty ("theme", lnf.isLightTheme() ? 1 : 0, nullptr);
     // v0.11: the accent persists by name; the legacy int "accent" property is
     // left untouched (only pre-v0.11 states ever read it).
-    state.setProperty ("accentName", accentName, nullptr);
-
-    // v0.18: also in the per-user settings file - sticky across projects and
-    // hosts (the ctor prefers it over the state properties).
-    if (auto* props = appProperties.getUserSettings())
-    {
-        props->setValue ("theme", themeLight);
-        props->setValue ("accentName", accentName);
-        props->saveIfNeeded();
-    }
+    state.setProperty ("accentName", juce::String (trgui::kAccents[lnf.getAccentIndex()].name), nullptr);
 }
 
 int TonalResonatorAudioProcessorEditor::resolveAccentFromState() const
@@ -582,6 +577,21 @@ void TonalResonatorAudioProcessorEditor::updateNotesEnableState (bool force)
         : juce::jlimit (0, tr::kNumChords - 1,
                         juce::roundToInt (chordParam->load (std::memory_order_relaxed)));
     const bool seventhOn = tr::kChords[chord].numNotes >= 4;
+
+    // v0.18: the 4th slot is the NINTH on add9 templates, not the seventh
+    roleHeader[3].setText (tr::kChords[chord].semitones[3] > 12 ? "9TH" : roleNames[3],
+                           juce::dontSendNotification);
+
+    // v0.18: accidental spelling follows the key (C minor shows Eb, not D#) -
+    // updated BEFORE the early exit: the key can move while nothing else does
+    {
+        const int rootPcNow = juce::jlimit (0, 11, juce::roundToInt (
+            processorRef.apvts.getRawParameterValue (tr::ids::root)->load (std::memory_order_relaxed)));
+        const int scaleNow = juce::jlimit (0, tr::kNumScales - 1, juce::roundToInt (
+            processorRef.apvts.getRawParameterValue (tr::ids::scale)->load (std::memory_order_relaxed)));
+        followInfoView.setFlatSpelling (tr::keyPrefersFlats (rootPcNow, scaleNow));
+    }
+
     if (! force && chordTarget == notesChordTarget && seventhOn == seventhColumnOn)
         return;
     notesChordTarget = chordTarget;
@@ -611,7 +621,7 @@ void TonalResonatorAudioProcessorEditor::syncPresetSelection()
     if (current == lastSyncedPreset)
         return;
     lastSyncedPreset = current;
-    presetBox.setSelectedItemIndex (current, juce::dontSendNotification);
+    presetBox.setSelectedId (current + 1, juce::dontSendNotification);
 }
 
 void TonalResonatorAudioProcessorEditor::setTooltips()

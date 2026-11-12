@@ -22,10 +22,10 @@
   <PARAM id="width" value="1"/>
   <PARAM id="output" value="0"/>
   <PARAM id="mix" value="100"/>
-  <PARAM id="drive" value="5"/>
-  <PARAM id="squash" value="10"/>
+  <PARAM id="drive" value="3"/>
+  <PARAM id="squash" value="8"/>
   <PARAM id="shape" value="0.15"/>
-  <PARAM id="bias" value="0.2"/>
+  <PARAM id="bias" value="0.1"/>
   <PARAM id="makeup" value="3"/>
   <PARAM id="sync" value="0"/>
   <PARAM id="rate" value="8"/>

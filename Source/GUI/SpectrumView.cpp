@@ -48,7 +48,7 @@ SpectrumView::SpectrumView (tr::SpectrumFifo& fifo, tr::SpectrumFifo& inputFifo,
 
     setOpaque (true);
     setInterceptsMouseClicks (true, false);
-    setTooltip ("drag: gain, Shift+drag: fine, wheel: spread; shaded area: removed by RESID");
+    setTooltip ("orange curves: resonance bands; grey trace: input; shaded area: removed by RESID");
 }
 
 SpectrumView::~SpectrumView()
@@ -550,7 +550,15 @@ void SpectrumView::mouseMove (const juce::MouseEvent& e)
 {
     if (dragNode >= 0)
         return;
-    setHoveredNode (nodesAllowed() ? nodeAt (e.position) : -1);
+    const int hovered = nodesAllowed() ? nodeAt (e.position) : -1;
+    setHoveredNode (hovered);
+    // context-aware tooltip: over a node = the editing gestures, anywhere else
+    // = what the plot actually shows (the old single tooltip described all of
+    // it at once, which was wrong for both audiences)
+    if (hovered >= 0)
+        setTooltip ("drag: gain | Shift+drag: fine detune | wheel: width | right-click: host automation menu");
+    else
+        setTooltip ("orange curves: resonance bands; grey trace: input; shaded area: removed by RESID");
 }
 
 void SpectrumView::mouseExit (const juce::MouseEvent&)

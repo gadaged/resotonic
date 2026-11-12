@@ -1,10 +1,10 @@
 <PARAMS version="0.9.0">
   <PARAM id="root" value="0"/>
-  <PARAM id="octave" value="3"/>
+  <PARAM id="octave" value="2"/>
   <PARAM id="scale" value="0"/>
   <PARAM id="chord" value="0"/>
   <PARAM id="follow" value="0"/>
-  <PARAM id="gainRoot" value="10"/>
+  <PARAM id="gainRoot" value="12"/>
   <PARAM id="gainThird" value="0"/>
   <PARAM id="gainFifth" value="0"/>
   <PARAM id="gainSeventh" value="0"/>
@@ -18,8 +18,8 @@
   <PARAM id="widthSeventh" value="1"/>
   <PARAM id="overtones" value="0"/>
   <PARAM id="harmonics" value="2"/>
-  <PARAM id="rolloff" value="8"/>
-  <PARAM id="width" value="3"/>
+  <PARAM id="rolloff" value="6"/>
+  <PARAM id="width" value="1"/>
   <PARAM id="output" value="0"/>
   <PARAM id="mix" value="100"/>
   <PARAM id="drive" value="4"/>
@@ -31,8 +31,8 @@
   <PARAM id="rate" value="8"/>
   <PARAM id="attack" value="10"/>
   <PARAM id="release" value="150"/>
-  <PARAM id="crushBits" value="4"/>
-  <PARAM id="crushRate" value="3200"/>
+  <PARAM id="crushBits" value="6"/>
+  <PARAM id="crushRate" value="4800"/>
   <PARAM id="crushMix" value="100"/>
   <PARAM id="crushPos" value="0"/>
   <PARAM id="filterType" value="0"/>

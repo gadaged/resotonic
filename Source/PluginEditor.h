@@ -204,16 +204,19 @@ public:
                 r.getY() + (float) (i / 2) * 9.0f,
                 r.getWidth() * 0.5f, 9.0f);
             TonalLookAndFeel::drawPixelTextCentred (g, cell,
-                active ? tr::kNoteNames[pc[i]] : "-", 1.0f,
+                active ? (flatSpelling ? tr::kNoteNamesFlat[pc[i]] : tr::kNoteNames[pc[i]]) : "-", 1.0f,
                 active ? juce::Colour (tr::kRoleColours[i]) : faint);
         }
     }
 
-private:
-    tr::FollowInfo& info;
-    int pc[tr::kMaxNotes] = {};
+        void setFlatSpelling (bool useFlats) noexcept { flatSpelling = useFlats; }
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (FollowInfoView)
+    private:
+        tr::FollowInfo& info;
+        int pc[tr::kMaxNotes] = {};
+        bool flatSpelling = false;   // v0.18: accidental spelling follows the key (Eb, not D#)
+
+        JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (FollowInfoView)
 };
 
 //==============================================================================
@@ -283,7 +286,6 @@ private:
 
     TonalResonatorAudioProcessor& processorRef;
     TonalLookAndFeel lnf;
-    juce::ApplicationProperties appProperties;   // per-user theme/accent (v0.18)
     EditorCanvas canvas;   // all controls live in here (declared before them)
 
     // Header: pixel title, subtitle, presets, theme / accent micro-controls.

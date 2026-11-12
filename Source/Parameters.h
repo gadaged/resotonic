@@ -26,6 +26,30 @@ constexpr int   kNumChords        = 13;      // indices 0/1 (Minor/Major) must n
 constexpr float kSquashFadeDb     = 12.0f;   // wet path fades in over the first N dB of squash depth
 
 inline constexpr const char* kNoteNames[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+inline constexpr const char* kNoteNamesFlat[12] = { "C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B" };
+
+// v0.18: accidental spelling preference follows the key - minor-ish scales lean
+// on their relative major's accidentals (C minor -> Eb major -> flats: Eb, not D#)
+inline bool isMinorishScale (int scaleIdx) noexcept
+{
+    switch (scaleIdx)
+    {
+        case 1: case 2: case 3: case 4: case 5:      // natural/harmonic/melodic minor, dorian, phrygian
+        case 8: case 11: case 12:                    // locrian, minor pentatonic, blues
+            return true;
+        default:                                     // major, lydian, mixolydian, harmonic major, maj pent, whole tone, dim
+            return false;
+    }
+}
+
+inline bool keyPrefersFlats (int rootPc, int scaleIdx) noexcept
+{
+    const int tonic = ((rootPc % 12) + 12) % 12;
+    const int relativeMajor = isMinorishScale (scaleIdx) ? (tonic + 3) % 12 : tonic;
+    // flat major keys: F, Bb, Eb, Ab, Db, Gb
+    return relativeMajor == 5 || relativeMajor == 10 || relativeMajor == 3
+        || relativeMajor == 8 || relativeMajor == 1 || relativeMajor == 6;
+}
 
 // Resonator role colours (root / third / fifth) used by the GUI curves and labels
 inline constexpr juce::uint32 kRoleColours[kMaxNotes] = { 0xffe8a33d, 0xff5aa9e6, 0xff7bc47f, 0xffb678e0 };
