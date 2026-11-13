@@ -2098,6 +2098,52 @@ int main()
         }
     }
 
+    // --- case NS: note spelling (v0.19) - the accidental system follows the
+    // CHORD quality at the key root: minor chords lean on their relative
+    // major's key signature (C minor -> Eb major -> flats; C# minor -> E
+    // major -> sharps). Verified against the standard spellings of all 12
+    // roots in both qualities. ---
+    {
+        std::printf ("\nCase NS: note spelling, 12 roots x major/minor quality\n");
+        const char* wantMajor[12] =
+        {
+            "C E G", "Db F Ab", "D F# A", "Eb G Bb", "E G# B", "F A C",
+            "Gb Bb Db", "G B D", "Ab C Eb", "A C# E", "Bb D F", "B D# F#"
+        };
+        const char* wantMinor[12] =
+        {
+            "C Eb G", "C# E G#", "D F A", "Eb Gb Bb", "E G B", "F Ab C",
+            "F# A C#", "G Bb D", "G# B D#", "A C E", "Bb Db F", "B D F#"
+        };
+        bool allOk = true;
+        std::string detail;
+        for (int root = 0; root < 12; ++root)
+        {
+            for (int q = 0; q < 2; ++q)   // 0 = major quality, 1 = minor quality
+            {
+                const bool flats = tr::keyPrefersFlatsForChord (root, q == 1);
+                const int semis[3] = { 0, q == 1 ? 3 : 4, 7 };
+                std::string got;
+                for (int s = 0; s < 3; ++s)
+                {
+                    const int pc = (root + semis[s]) % 12;
+                    got += (flats ? tr::kNoteNamesFlat[pc] : tr::kNoteNames[pc]);
+                    if (s < 2)
+                        got += " ";
+                }
+                const auto& want = q == 1 ? wantMinor[root] : wantMajor[root];
+                if (got != want)
+                {
+                    allOk = false;
+                    detail += " [" + std::to_string (root) + (q != 0 ? "m" : "")
+                            + ": " + got + " want " + want + "]";
+                }
+            }
+        }
+        report ("note spelling: 12 roots x major/minor all musically correct", allOk,
+                allOk ? "24 spellings verified" : detail);
+    }
+
     std::printf ("\n%s (%d failure(s))\n", g_failures == 0 ? "ALL PASS" : "FAILURES PRESENT", g_failures);
     return g_failures == 0 ? 0 : 1;
 }
