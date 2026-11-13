@@ -1,4 +1,4 @@
-# Offline audit of the factory presets (run: powershell -File preset_check.ps1).
+﻿# Offline audit of the factory presets (run: powershell -File preset_check.ps1).
 # Every Data/*.xml must carry exactly the 51 parameter ids (v0.9 + v0.12
 # residual + v0.15 squashTrigPitch + v0.18 harmSpread/autoGain) with values in
 # the parameter ranges of createParameterLayout(). Exits 1 on any problem.
@@ -66,7 +66,7 @@ foreach ($f in $files) {
   }
 }
 
-if ($files.Count -ne 41) { Write-Host ('  [FAIL] expected 41 preset files, found ' + $files.Count); $fail++ }
+if ($files.Count -ne 40) { Write-Host ('  [FAIL] expected 40 preset files, found ' + $files.Count); $fail++ }
 
 if ($fail -eq 0) {
   Write-Host ('ALL PRESETS OK (' + $files.Count + ' files x ' + $expected.Count + ' params)')

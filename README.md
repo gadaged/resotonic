@@ -76,7 +76,7 @@ IN ──► BITCRUSH (pre) ──► FILTER ──► RESONATOR ──► SQUAS
 
 ## Presets
 
-**41 factory presets** grouped in the UI by family — noise / chiptune / squash-first /
+**40 factory presets** grouped in the UI by family — noise / chiptune / squash-first /
 bodies-and-keys / dynamic / surgical:
 
 <details>
@@ -87,15 +87,14 @@ Follow Maj7 · GameBoy Rain · Notch Sculpt · Octave Bloom · Air HP · Low Dro
 Pump 1/16 · Sine To Saw · Formant Voice · Bell Tree · Chip Arp · Bass Eroder · Glass Sky ·
 Slow Press · Sidechain Feel · Notch EQ Key · Rain Choir · Bit Drone · White Rain ·
 Noise Soprano · Chromatic Wash · Noise Bass · Sine To Square · Kick Tuner · Noise Organ ·
-Pulse Wash · Tuned Room · Bit Storm · Chip Lead · GB Keys · Pixel Kick · Pixel Drums ·
+Pulse Wash · Tuned Room · Bit Storm · Chip Lead · GB Keys · Pixel Kick ·
 Brick Wall · Soft Tape · Bass Pump
 
 - **Noise family**: pure-resonance organ from any noise (Noise Organ), BPM-pumped
   chromatic wash (Pulse Wash), a "tuned room" that keeps the source and adds narrow
   pentatonic rings (Tuned Room), a crushed chip-choir (Bit Storm).
 - **Chiptune family**: chromatic chip lead (Chip Lead), octave-series pulse keys
-  (GB Keys), a kick turned into a pitched 8-bit thump (Pixel Kick), drums turned into
-  melodic clicks (Pixel Drums).
+  (GB Keys), a kick turned into a pitched 8-bit thump (Pixel Kick).
 - **Squash-first**: hard bus crusher (Brick Wall), warm even-harmonic tape bite
   (Soft Tape), pitch-change pump for mono bass (Bass Pump).
 </details>
@@ -136,7 +135,7 @@ cmake --build build --config Release
 Artefacts: `build\Resotonic_artefacts\Release\VST3\Resotonic.vst3` (auto-copied to
 `%LOCALAPPDATA%\Programs\Common\VST3\`), Standalone exe next to it, offline test suite in
 `tests\build_and_run.cmd` (25 case groups, 100+ assertions) and `tests\preset_check.ps1`
-(41 presets × 51 params). CI builds and runs both on every push (GitHub Actions,
+(40 presets × 51 params). CI builds and runs both on every push (GitHub Actions,
 `windows-latest`).
 </details>
 

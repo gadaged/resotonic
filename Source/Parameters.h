@@ -42,13 +42,15 @@ inline bool isMinorishScale (int scaleIdx) noexcept
     }
 }
 
-inline bool keyPrefersFlats (int rootPc, int scaleIdx) noexcept
+inline bool keyPrefersFlatsForChord (int rootPc, bool minorQuality) noexcept
 {
     const int tonic = ((rootPc % 12) + 12) % 12;
-    const int relativeMajor = isMinorishScale (scaleIdx) ? (tonic + 3) % 12 : tonic;
+    // minor chords lean on their relative major's accidentals:
+    // C minor -> Eb major -> flats (Eb, not D#); C# minor -> E major -> sharps
+    const int reference = minorQuality ? (tonic + 3) % 12 : tonic;
     // flat major keys: F, Bb, Eb, Ab, Db, Gb
-    return relativeMajor == 5 || relativeMajor == 10 || relativeMajor == 3
-        || relativeMajor == 8 || relativeMajor == 1 || relativeMajor == 6;
+    return reference == 5 || reference == 10 || reference == 3
+        || reference == 8 || reference == 1 || reference == 6;
 }
 
 // Resonator role colours (root / third / fifth) used by the GUI curves and labels

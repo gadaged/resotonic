@@ -83,7 +83,7 @@ MIDI settings).
   Pulse Wash (BPM-pumped chromatic wash), Tuned Room (source untouched + narrow
   pentatonic rings), Bit Storm (crushed chip-choir).
 - **CHIPTUNE** — Chip Lead (chromatic chip lead), GB Keys (octave pulse keys), Pixel Kick
-  (kick → pitched 8-bit thump), Pixel Drums (drums → melodic clicks).
+  (kick → pitched 8-bit thump).
 - **SQUASH** — Brick Wall (hard bus crusher), Soft Tape (warm even-harmonic bite),
   Bass Pump (pitch-change pump for mono bass).
 

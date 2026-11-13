@@ -1,4 +1,4 @@
-#include "../Parameters.h"
+﻿#include "../Parameters.h"
 
 #include "BinaryData.h"
 
@@ -7,7 +7,7 @@ namespace tr
 
 namespace
 {
-constexpr int kNumPresets = 41;
+constexpr int kNumPresets = 40;
 
 // Resource names as produced by juce_add_binary_data ('.' and other
 // non-alphanumeric characters are replaced with '_').
@@ -18,7 +18,7 @@ constexpr const char* kPresetNames[kNumPresets] =
       "Notch EQ Key", "Rain Choir", "Bit Drone",
       "White Rain", "Noise Soprano", "Chromatic Wash", "Noise Bass", "Sine To Square", "Kick Tuner",
       "Noise Organ", "Pulse Wash", "Tuned Room", "Bit Storm",
-      "Chip Lead", "GB Keys", "Pixel Kick", "Pixel Drums",
+      "Chip Lead", "GB Keys", "Pixel Kick",
       "Brick Wall", "Soft Tape", "Bass Pump" };
 constexpr const char* kPresetResources[kNumPresets] =
     { "Default_xml", "WarmBody_xml", "VocalAir_xml", "GlassShimmer_xml", "PentatonicSpace_xml", "TapeSquash_xml",
@@ -29,7 +29,7 @@ constexpr const char* kPresetResources[kNumPresets] =
       "WhiteRain_xml", "NoiseSoprano_xml", "ChromaticWash_xml", "NoiseBass_xml", "SineToSquare_xml",
       "KickTuner_xml",
       "NoiseOrgan_xml", "PulseWash_xml", "TunedRoom_xml", "BitStorm_xml",
-      "ChipLead_xml", "GBKeys_xml", "PixelKick_xml", "PixelDrums_xml",
+      "ChipLead_xml", "GBKeys_xml", "PixelKick_xml",
       "BrickWall_xml", "SoftTape_xml", "BassPump_xml" };
 }
 

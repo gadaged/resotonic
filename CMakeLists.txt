@@ -75,7 +75,6 @@ juce_add_binary_data(ResotonicPresets SOURCES
     Source/Presets/Data/ChipLead.xml
     Source/Presets/Data/GBKeys.xml
     Source/Presets/Data/PixelKick.xml
-    Source/Presets/Data/PixelDrums.xml
     Source/Presets/Data/BrickWall.xml
     Source/Presets/Data/SoftTape.xml
     Source/Presets/Data/BassPump.xml)

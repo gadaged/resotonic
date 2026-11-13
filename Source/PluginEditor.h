@@ -230,12 +230,36 @@ public:
     PresetBox() = default;
 
     std::function<void (int delta)> onWheelStep;
+    // v0.19: the editor builds the grouped preset menu (families as section
+    // headings); the popup flows into 2-3 columns instead of one long strip
+    std::function<void (juce::PopupMenu&)> fillMenu;
 
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& wheel) override
     {
         if (onWheelStep == nullptr || isPopupActive() || wheel.deltaY == 0.0f)
             return;
         onWheelStep (wheel.deltaY > 0.0f ? 1 : -1);
+    }
+
+    void showPopup() override
+    {
+        if (fillMenu == nullptr)
+        {
+            juce::ComboBox::showPopup();
+            return;
+        }
+        juce::PopupMenu menu;
+        fillMenu (menu);
+        menu.showMenuAsync (juce::PopupMenu::Options()
+                                .withTargetComponent (this)
+                                .withMinimumNumColumns (2)
+                                .withMaximumNumColumns (3),
+                            [safe = juce::Component::SafePointer<juce::ComboBox> (this)] (int result)
+                            {
+                                if (safe == nullptr || result <= 0)
+                                    return;
+                                safe->setSelectedId (result, juce::sendNotificationAsync);
+                            });
     }
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PresetBox)

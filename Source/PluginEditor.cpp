@@ -102,11 +102,32 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
         addFamily ("DYNAMIC",   12, 20);
         addFamily ("SURGICAL",  20, 24);
         addFamily ("NOISE",     24, 34);
-        addFamily ("CHIPTUNE",  34, 38);
-        addFamily ("SQUASH",    38, 41);
+        addFamily ("CHIPTUNE",  34, 37);
+        addFamily ("SQUASH",    37, 40);
         presetBox.setSelectedId (processorRef.getPresetManager().getCurrentPreset() + 1,
                                  juce::dontSendNotification);
     }
+
+    // v0.19: the popup is built by the same family layout, shown as a
+    // 2-3 column menu (see PresetBox::showPopup)
+    presetBox.fillMenu = [this] (juce::PopupMenu& menu)
+    {
+        const auto names = processorRef.getPresetManager().getPresetNames();
+        auto addFamily = [&] (const char* heading, int from, int to)   // [from, to)
+        {
+            menu.addSectionHeader (heading);
+            for (int i = from; i < to; ++i)
+                menu.addItem (i + 1, names[i], true, i == lastSyncedPreset);
+        };
+        addFamily ("DEFAULT",    0,  1);
+        addFamily ("BODIES",     1,  7);
+        addFamily ("TEXTURE",    7, 12);
+        addFamily ("DYNAMIC",   12, 20);
+        addFamily ("SURGICAL",  20, 24);
+        addFamily ("NOISE",     24, 34);
+        addFamily ("CHIPTUNE",  34, 37);
+        addFamily ("SQUASH",    37, 40);
+    };
     lastSyncedPreset = processorRef.getPresetManager().getCurrentPreset();
     canvas.addAndMakeVisible (presetBox);
     presetBox.onChange = [this]
@@ -582,14 +603,15 @@ void TonalResonatorAudioProcessorEditor::updateNotesEnableState (bool force)
     roleHeader[3].setText (tr::kChords[chord].semitones[3] > 12 ? "9TH" : roleNames[3],
                            juce::dontSendNotification);
 
-    // v0.18: accidental spelling follows the key (C minor shows Eb, not D#) -
-    // updated BEFORE the early exit: the key can move while nothing else does
+    // v0.18: accidental spelling follows the CHORD quality at the key root
+    // (C + minor template -> Eb major flats: "C Eb G", not "C D# G"; C# minor
+    // -> E major sharps: "C# E G#") - updated BEFORE the early exit: the key
+    // can move while nothing else does
     {
         const int rootPcNow = juce::jlimit (0, 11, juce::roundToInt (
             processorRef.apvts.getRawParameterValue (tr::ids::root)->load (std::memory_order_relaxed)));
-        const int scaleNow = juce::jlimit (0, tr::kNumScales - 1, juce::roundToInt (
-            processorRef.apvts.getRawParameterValue (tr::ids::scale)->load (std::memory_order_relaxed)));
-        followInfoView.setFlatSpelling (tr::keyPrefersFlats (rootPcNow, scaleNow));
+        const bool minorChord = tr::kChords[chord].semitones[1] <= 3;
+        followInfoView.setFlatSpelling (tr::keyPrefersFlatsForChord (rootPcNow, minorChord));
     }
 
     if (! force && chordTarget == notesChordTarget && seventhOn == seventhColumnOn)
@@ -710,7 +732,7 @@ void EditorCanvas::paint (juce::Graphics& g)
     {
         // OUTPUT: the AUTO pill shares the title row - keep the centred
         // title clear of it.
-        const int titleInset = std::strcmp (s.title, "OUTPUT") == 0 ? 42 : 0;
+        const int titleInset = std::strcmp (s.title, "OUTPUT") == 0 ? 56 : 0;
         lnfRef.drawSectionPanel (g, s.bounds.toFloat(), s.title, titleInset);
     }
 }
@@ -905,5 +927,5 @@ void TonalResonatorAudioProcessorEditor::resized()
     // Header LED toggles, right-aligned inside the section title rows.
     squashOnButton.setBounds ({ sections[3].bounds.getRight() - 38, sections[3].bounds.getY() + 1, 34, 14 });
     crushOnButton.setBounds  ({ sections[5].bounds.getRight() - 38, sections[5].bounds.getY() + 1, 34, 14 });
-    autoGainButton.setBounds ({ sections[7].bounds.getRight() - 42, sections[7].bounds.getY() + 1, 38, 14 });
+    autoGainButton.setBounds ({ sections[7].bounds.getRight() - 54, sections[7].bounds.getY() + 1, 52, 14 });
 }
