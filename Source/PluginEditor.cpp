@@ -603,15 +603,24 @@ void TonalResonatorAudioProcessorEditor::updateNotesEnableState (bool force)
     roleHeader[3].setText (tr::kChords[chord].semitones[3] > 12 ? "9TH" : roleNames[3],
                            juce::dontSendNotification);
 
-    // v0.18: accidental spelling follows the CHORD quality at the key root
-    // (C + minor template -> Eb major flats: "C Eb G", not "C D# G"; C# minor
-    // -> E major sharps: "C# E G#") - updated BEFORE the early exit: the key
-    // can move while nothing else does
+    // v0.19: chord note names spelled by interval letters at the key root
+    // (C + minor template -> "C Eb G"; C# major -> "C# E# G#"; add9's 4th slot
+    // is spelled as a NINTH, not a seventh) - updated BEFORE the early exit:
+    // the key can move while nothing else does
     {
         const int rootPcNow = juce::jlimit (0, 11, juce::roundToInt (
             processorRef.apvts.getRawParameterValue (tr::ids::root)->load (std::memory_order_relaxed)));
         const bool minorChord = tr::kChords[chord].semitones[1] <= 3;
-        followInfoView.setFlatSpelling (tr::keyPrefersFlatsForChord (rootPcNow, minorChord));
+        const bool flats = tr::keyPrefersFlatsForChord (rootPcNow, minorChord);
+        followInfoView.setNoteNames (
+            tr::spellNote (rootPcNow, flats, tr::kSemiToSteps[0],
+                           (rootPcNow + tr::kChords[chord].semitones[0] + 120) % 12),
+            tr::spellNote (rootPcNow, flats, tr::kSemiToSteps[tr::kChords[chord].semitones[1] & 15],
+                           (rootPcNow + tr::kChords[chord].semitones[1] + 120) % 12),
+            tr::spellNote (rootPcNow, flats, tr::kSemiToSteps[tr::kChords[chord].semitones[2] & 15],
+                           (rootPcNow + tr::kChords[chord].semitones[2] + 120) % 12),
+            tr::spellNote (rootPcNow, flats, tr::kSemiToSteps[tr::kChords[chord].semitones[3] & 15],
+                           (rootPcNow + tr::kChords[chord].semitones[3] + 120) % 12));
     }
 
     if (! force && chordTarget == notesChordTarget && seventhOn == seventhColumnOn)

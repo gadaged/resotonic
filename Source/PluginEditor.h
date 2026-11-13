@@ -204,17 +204,23 @@ public:
                 r.getY() + (float) (i / 2) * 9.0f,
                 r.getWidth() * 0.5f, 9.0f);
             TonalLookAndFeel::drawPixelTextCentred (g, cell,
-                active ? (flatSpelling ? tr::kNoteNamesFlat[pc[i]] : tr::kNoteNames[pc[i]]) : "-", 1.0f,
+                active ? nameText[i] : "-", 1.0f,
                 active ? juce::Colour (tr::kRoleColours[i]) : faint);
         }
     }
 
         void setFlatSpelling (bool useFlats) noexcept { flatSpelling = useFlats; }
 
+        void setNoteNames (const juce::String& n0, const juce::String& n1,
+                           const juce::String& n2, const juce::String& n3) noexcept
+        {
+            nameText[0] = n0; nameText[1] = n1; nameText[2] = n2; nameText[3] = n3;
+        }
+
     private:
         tr::FollowInfo& info;
         int pc[tr::kMaxNotes] = {};
-        bool flatSpelling = false;   // v0.18: accidental spelling follows the key (Eb, not D#)
+        juce::String nameText[4];    // v0.19: interval-letter spelled names (Eb, E#, Gb...)
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (FollowInfoView)
 };

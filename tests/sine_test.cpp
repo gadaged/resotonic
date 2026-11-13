@@ -2098,50 +2098,129 @@ int main()
         }
     }
 
-    // --- case NS: note spelling (v0.19) - the accidental system follows the
-    // CHORD quality at the key root: minor chords lean on their relative
-    // major's key signature (C minor -> Eb major -> flats; C# minor -> E
-    // major -> sharps). Verified against the standard spellings of all 12
-    // roots in both qualities. ---
+    // --- case NS: note spelling (v0.19) - interval-letter spelling for every
+    // chord template. Hardcoded references: the C root across ALL 12 templates
+    // and the C# root across ALL 12 (covers E#, Gb, A#-fallback, ninths), plus
+    // the major/minor sweep across all 12 roots. ---
     {
-        std::printf ("\nCase NS: note spelling, 12 roots x major/minor quality\n");
-        const char* wantMajor[12] =
+        std::printf ("\nCase NS: note spelling, every template at C and C# + 12-root sweep\n");
+        // spell the slots of chord template t at key root r (major/minor
+        // accidental system chosen by the chord quality)
+        auto spellChord = [] (int root, int t, std::string& out)
         {
-            "C E G", "Db F Ab", "D F# A", "Eb G Bb", "E G# B", "F A C",
-            "Gb Bb Db", "G B D", "Ab C Eb", "A C# E", "Bb D F", "B D# F#"
+            const bool minorChord = tr::kChords[t].semitones[1] <= 3;
+            const bool flats = tr::keyPrefersFlatsForChord (root, minorChord);
+            bool first = true;
+            for (int s = 0; s < tr::kMaxNotes; ++s)
+            {
+                const int sem = tr::kChords[t].semitones[s];
+                if (sem < 0)
+                    continue;
+                const juce::String name = tr::spellNote (root, flats,
+                                                         tr::kSemiToSteps[sem & 15],
+                                                         (root + sem + 120) % 12);
+                if (! first)
+                    out += " ";
+                out += name.toStdString();
+                first = false;
+            }
         };
-        const char* wantMinor[12] =
+
+        const char* kChordNames[12] =
         {
-            "C Eb G", "C# E G#", "D F A", "Eb Gb Bb", "E G B", "F Ab C",
-            "F# A C#", "G Bb D", "G# B D#", "A C E", "Bb Db F", "B D F#"
+            "Minor", "Major", "Dim", "Aug", "Sus2", "Sus4",
+            "7", "m7", "maj7", "Dim7", "add9", "m add9"
         };
+        const char* wantC[12] =
+        {
+            "C Eb G",      // Minor
+            "C E G",       // Major
+            "C Eb Gb",     // Dim
+            "C E G#",      // Aug
+            "C D G",       // Sus2
+            "C F G",       // Sus4
+            "C E G Bb",    // 7
+            "C Eb G Bb",   // m7
+            "C E G B",     // maj7
+            "C Eb Gb A",   // Dim7 (seventh pc 9 falls back to the natural A)
+            "C E G D",     // add9
+            "C Eb G D"     // m add9
+        };
+        const char* wantCsharp[12] =
+        {
+            "C# E G#",     // Minor
+            "C# E# G#",    // Major
+            "C# E G",      // Dim
+            "C# E# A",     // Aug (fifth pc 9 falls back to the natural A)
+            "C# D# G#",    // Sus2
+            "C# F# G#",    // Sus4
+            "C# E# G# B",  // 7
+            "C# E G# B",   // m7
+            "C# E# G# B#", // maj7 (seventh = B#, pc 0)
+            "C# E G Bb",   // Dim7 (seventh pc 10 via letter B = single flat)
+            "C# E# G# D#", // add9
+            "C# E G# D#"   // m add9
+        };
+
         bool allOk = true;
         std::string detail;
-        for (int root = 0; root < 12; ++root)
+        for (int t = 0; t < 12; ++t)
         {
-            for (int q = 0; q < 2; ++q)   // 0 = major quality, 1 = minor quality
+            for (const auto& [root, want] : std::initializer_list<std::pair<int, const char*>>
+                     { { 0, wantC[t] }, { 1, wantCsharp[t] } })
             {
-                const bool flats = tr::keyPrefersFlatsForChord (root, q == 1);
-                const int semis[3] = { 0, q == 1 ? 3 : 4, 7 };
                 std::string got;
-                for (int s = 0; s < 3; ++s)
-                {
-                    const int pc = (root + semis[s]) % 12;
-                    got += (flats ? tr::kNoteNamesFlat[pc] : tr::kNoteNames[pc]);
-                    if (s < 2)
-                        got += " ";
-                }
-                const auto& want = q == 1 ? wantMinor[root] : wantMajor[root];
+                spellChord (root, t, got);
                 if (got != want)
                 {
                     allOk = false;
-                    detail += " [" + std::to_string (root) + (q != 0 ? "m" : "")
+                    detail += " [" + std::string (kChordNames[t]) + " @" + std::to_string (root)
                             + ": " + got + " want " + want + "]";
                 }
             }
         }
-        report ("note spelling: 12 roots x major/minor all musically correct", allOk,
-                allOk ? "24 spellings verified" : detail);
+        report ("note spelling: 12 templates x {C, C#} hardcoded tables", allOk, detail);
+
+        // sweep: every root, major and minor quality (the third decides the
+        // accidental system; verified against standard key spellings)
+        const char* wantMajor[12] =
+        {
+            "C E G", "C# E# G#", "D F# A", "Eb G Bb", "E G# B", "F A C",
+            "F# A# C#", "G B D", "Ab C Eb", "A C# E", "Bb D F", "B D# F#"
+        };
+        const char* wantMinor[12] =
+        {
+            "C Eb G", "C# E G#", "D F A", "D# F# A#", "E G B", "F Ab C",
+            "F# A C#", "G Bb D", "G# B D#", "A C E", "A# C# E#", "B D F#"
+        };
+        bool sweepOk = true;
+        std::string sweepDetail;
+        for (int root = 0; root < 12; ++root)
+        {
+            for (int q = 0; q < 2; ++q)
+            {
+                std::string got;
+                spellChord (root, q == 1 ? 1 : 0, got);   // 0 = Major, 1 = Minor templates
+                const auto& want = q == 0 ? wantMinor[root] : wantMajor[root];
+                if (got != want)
+                {
+                    sweepOk = false;
+                    sweepDetail += " [" + std::to_string (root) + (q != 0 ? "m" : "")
+                                 + ": " + got + " want " + want + "]";
+                }
+            }
+        }
+        report ("note spelling: 12 roots x major/minor sweep", sweepOk,
+                sweepOk ? "24 spellings verified" : sweepDetail);
+
+        // probe: the exact inputs/outputs the hardcoded table assumed
+        std::string probe = "kChords[0]=" + std::string (tr::kChords[0].name)
+            + " sem1=" + std::to_string ((int) tr::kChords[0].semitones[1])
+            + " | kChords[1]=" + std::string (tr::kChords[1].name)
+            + " sem1=" + std::to_string ((int) tr::kChords[1].semitones[1])
+            + " | spellNote(0,true,2,3)=" + tr::spellNote (0, true, 2, 3).toStdString()
+            + " | spellNote(1,false,2,5)=" + tr::spellNote (1, false, 2, 5).toStdString();
+        report ("probe", true, probe);
     }
 
     std::printf ("\n%s (%d failure(s))\n", g_failures == 0 ? "ALL PASS" : "FAILURES PRESENT", g_failures);

@@ -61,14 +61,19 @@ namespace
         { 0x0E, 0x02, 0x02, 0x02, 0x02, 0x02, 0x0E }, // ]
         { 0x02, 0x04, 0x08, 0x10, 0x08, 0x04, 0x02 }, // <
         { 0x08, 0x04, 0x02, 0x01, 0x02, 0x04, 0x08 }, // >
+        { 0x08, 0x08, 0x38, 0x48, 0x48, 0x48, 0x30 }, // b (flat sign)
     };
 
-    constexpr const char* kGlyphIndex = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/%#.-+()[]<>";
-    static_assert (sizeof (kPixelGlyphs) / sizeof (kPixelGlyphs[0]) == 49,
+    constexpr const char* kGlyphIndex = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/%#.-+()[]<>b";
+    static_assert (sizeof (kPixelGlyphs) / sizeof (kPixelGlyphs[0]) == 50,
                    "pixel glyph table out of sync with kGlyphIndex");
 
     const uint8_t* glyphForChar (juce::juce_wchar ch) noexcept
     {
+        // the flat sign is a lowercase 'b' and must not be uppercased (there is
+        // no musical flat glyph; 'b' is the standard text rendering)
+        if (ch == (juce::juce_wchar) 'b')
+            return kPixelGlyphs[50 - 1];
         ch = juce::CharacterFunctions::toUpperCase (ch);
         for (int i = 0; kGlyphIndex[i] != '\0'; ++i)
             if (ch == (juce::juce_wchar) kGlyphIndex[i])

@@ -45,13 +45,55 @@ inline bool isMinorishScale (int scaleIdx) noexcept
 inline bool keyPrefersFlatsForChord (int rootPc, bool minorQuality) noexcept
 {
     const int tonic = ((rootPc % 12) + 12) % 12;
-    // minor chords lean on their relative major's accidentals:
-    // C minor -> Eb major -> flats (Eb, not D#); C# minor -> E major -> sharps
-    const int reference = minorQuality ? (tonic + 3) % 12 : tonic;
-    // flat major keys: F, Bb, Eb, Ab, Db, Gb
-    return reference == 5 || reference == 10 || reference == 3
-        || reference == 8 || reference == 1 || reference == 6;
+    // The accidental system must keep every chord tone within a single #/b:
+    // minor chords lean on their relative major's key signature (C minor ->
+    // Eb major -> flats; C# minor -> E major -> sharps); major chords go flat
+    // only where the sharp spelling would need double sharps (D#/G#/A# major
+    // are played as Eb/Ab/Bb major), while C#/F# major spell fine in sharps.
+    if (minorQuality)
+    {
+        const int relMaj = (tonic + 3) % 12;
+        return relMaj == 3 || relMaj == 5 || relMaj == 8 || relMaj == 10;
+    }
+    return tonic == 3 || tonic == 8 || tonic == 10;
 }
+
+//==============================================================================
+// v0.19: interval-letter spelling. A chord tone's NAME = the root's letter
+// advanced by the interval (third = 2 letters up, fifth = 4, seventh = 6,
+// ninth = 8), with an accidental adjusted so the pitch class matches. This is
+// the classical spelling: C# major -> C# E# G# (not "C# F G#"), Eb minor ->
+// Eb Gb Bb, C7 -> C E G Bb. Double accidentals fall back to the chromatic
+// name in the chosen system (they need glyphs the pixel font does not have).
+inline juce::String spellNote (int rootPc, bool flats, int letterSteps, int targetPc)
+{
+    static constexpr int kRootLetterSharp[12] = { 0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6 };
+    static constexpr int kRootLetterFlat[12]  = { 0, 1, 1, 2, 2, 3, 4, 4, 5, 5, 6, 6 };
+    static constexpr const char* kLetters[7]  = { "C", "D", "E", "F", "G", "A", "B" };
+    static constexpr int kLetterPc[7]         = { 0, 2, 4, 5, 7, 9, 11 };
+
+    const int rootLetter = (flats ? kRootLetterFlat : kRootLetterSharp)[((rootPc % 12) + 12) % 12];
+    const int letterIdx  = (rootLetter + letterSteps) % 7;
+    const int natural    = kLetterPc[letterIdx];
+    int acc = ((targetPc - natural) % 12 + 12) % 12;
+    if (acc > 6)
+        acc -= 12;                     // wrap into [-5..6]
+
+    if (acc == 0)
+        return kLetters[letterIdx];
+    if (acc == 1)
+        return juce::String (kLetters[letterIdx]) + "#";
+    if (acc == -1)
+        return juce::String (kLetters[letterIdx]) + "b";
+    // double/triple accidentals: the chromatic name in this system is the
+    // best the 5x7 pixel font can render (dim7 sevenths land here)
+    return flats ? kNoteNamesFlat[((targetPc % 12) + 12) % 12]
+                 : kNoteNames[((targetPc % 12) + 12) % 12];
+}
+
+// v0.19: semitone interval -> diatonic letter steps above the root letter
+// (0 = the root itself, 2 = a third, 4 = a fifth, 6 = a seventh, 8 = a ninth)
+inline constexpr int kSemiToSteps[16] = { 0, 0, 1, 2, 2, 3, 4, 4, 4, 6, 6, 6, 7, 7, 8, 8 };
 
 // Resonator role colours (root / third / fifth) used by the GUI curves and labels
 inline constexpr juce::uint32 kRoleColours[kMaxNotes] = { 0xffe8a33d, 0xff5aa9e6, 0xff7bc47f, 0xffb678e0 };
