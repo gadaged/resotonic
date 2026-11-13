@@ -209,8 +209,6 @@ public:
         }
     }
 
-        void setFlatSpelling (bool useFlats) noexcept { flatSpelling = useFlats; }
-
         void setNoteNames (const juce::String& n0, const juce::String& n1,
                            const juce::String& n2, const juce::String& n3) noexcept
         {
