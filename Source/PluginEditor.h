@@ -253,6 +253,7 @@ public:
             return;
         }
         juce::PopupMenu menu;
+        menu.setLookAndFeel (&getLookAndFeel());   // keep the plugin theme (the stock popup does this too)
         fillMenu (menu);
         menu.showMenuAsync (juce::PopupMenu::Options()
                                 .withTargetComponent (this)
@@ -260,9 +261,16 @@ public:
                                 .withMaximumNumColumns (3),
                             [safe = juce::Component::SafePointer<juce::ComboBox> (this)] (int result)
                             {
-                                if (safe == nullptr || result <= 0)
+                                if (safe == nullptr)
                                     return;
-                                safe->setSelectedId (result, juce::sendNotificationAsync);
+                                // audit fix: reset menuActive exactly like the
+                                // stock combo callback - without hidePopup()
+                                // the latch stays true and the popup (and the
+                                // wheel stepping, guarded by isPopupActive)
+                                // never works again
+                                safe->hidePopup();
+                                if (result > 0)
+                                    safe->setSelectedId (result, juce::sendNotificationAsync);
                             });
     }
 

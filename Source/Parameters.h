@@ -62,9 +62,11 @@ inline bool keyPrefersFlatsForChord (int rootPc, bool minorQuality) noexcept
 // v0.19: interval-letter spelling. A chord tone's NAME = the root's letter
 // advanced by the interval (third = 2 letters up, fifth = 4, seventh = 6,
 // ninth = 8), with an accidental adjusted so the pitch class matches. This is
-// the classical spelling: C# major -> C# E# G# (not "C# F G#"), Eb minor ->
-// Eb Gb Bb, C7 -> C E G Bb. Double accidentals fall back to the chromatic
-// name in the chosen system (they need glyphs the pixel font does not have).
+    // the classical spelling: C# major -> C# E# G# (not "C# F G#"); minor
+    // chords spell through their relative major's signature, so Eb minor ->
+    // D# F# A# and Db minor -> C Eb G (single accidentals everywhere). Double
+    // accidentals fall back to the chromatic name in the chosen system (they
+    // need glyphs the pixel font does not have).
 inline juce::String spellNote (int rootPc, bool flats, int letterSteps, int targetPc)
 {
     static constexpr int kRootLetterSharp[12] = { 0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6 };

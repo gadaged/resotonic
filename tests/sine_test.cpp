@@ -2200,7 +2200,7 @@ int main()
             for (int q = 0; q < 2; ++q)
             {
                 std::string got;
-                spellChord (root, q == 1 ? 1 : 0, got);   // 0 = Major, 1 = Minor templates
+                spellChord (root, q == 1 ? 1 : 0, got);   // 0 = Minor, 1 = Major templates
                 const auto& want = q == 0 ? wantMinor[root] : wantMajor[root];
                 if (got != want)
                 {
