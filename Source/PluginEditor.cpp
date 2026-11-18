@@ -70,7 +70,7 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
     // Persisted theme / accent (state properties written by applyUiTheme):
     // per-INSTANCE storage - every plugin window keeps its own look, and a
     // project reload restores exactly what that instance was saved with.
-    lnf.applyUiTheme ((int) processorRef.apvts.state.getProperty ("theme", 0) != 0,
+    lnf.applyUiTheme (processorRef.uiThemeLight.load (std::memory_order_relaxed) > 0,
                       resolveAccentFromState());
 
     // All controls live in the canvas (see EditorCanvas) - the editor itself
@@ -428,6 +428,10 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
 
 TonalResonatorAudioProcessorEditor::~TonalResonatorAudioProcessorEditor()
 {
+    // an open menu keeps a raw LookAndFeel pointer to this editor alive
+    // (juce MenuWindow copies it into its component) - close all menus first
+    // so the host can destroy the editor with a menu still on screen
+    juce::PopupMenu::dismissAllActiveMenus();
     stopTimer();
     setLookAndFeel (nullptr);
 }
@@ -464,23 +468,19 @@ void TonalResonatorAudioProcessorEditor::applyUiTheme (bool lightTheme, int acce
 
 void TonalResonatorAudioProcessorEditor::persistUiTheme()
 {
-    auto& state = processorRef.apvts.state;
-    state.setProperty ("theme", lnf.isLightTheme() ? 1 : 0, nullptr);
-    // v0.11: the accent persists by name; the legacy int "accent" property is
-    // left untouched (only pre-v0.11 states ever read it).
-    state.setProperty ("accentName", juce::String (trgui::kAccents[lnf.getAccentIndex()].name), nullptr);
+    // v0.19.1: the theme lives in plain atomics on the processor now. Writing
+    // the live ValueTree from here raced getStateInformation (the host may run
+    // it off the message thread, e.g. FL autosave) and could corrupt the tree.
+    processorRef.uiThemeLight.store (lnf.isLightTheme() ? 1 : 0,
+                                     std::memory_order_relaxed);
+    processorRef.uiAccentIndex.store (lnf.getAccentIndex(),
+                                      std::memory_order_relaxed);
 }
 
 int TonalResonatorAudioProcessorEditor::resolveAccentFromState() const
 {
-    // Name property first (v0.11+); fall back to the legacy int index remapped
-    // through the insertion table (kLegacyAccentIndex).
-    auto& state = processorRef.apvts.state;
-    const int byName = trgui::accentIndexFromName (state.getProperty ("accentName").toString());
-    if (byName >= 0)
-        return byName;
-    const int legacy = (int) state.getProperty ("accent", 0);
-    return (legacy >= 0 && legacy < trgui::kNumLegacyAccents) ? trgui::kLegacyAccentIndex[legacy] : 0;
+    const int idx = processorRef.uiAccentIndex.load (std::memory_order_relaxed);
+    return idx >= 0 ? idx : 0;   // -1 = never persisted, palette default
 }
 
 //==============================================================================
@@ -600,27 +600,32 @@ void TonalResonatorAudioProcessorEditor::updateNotesEnableState (bool force)
     const bool seventhOn = tr::kChords[chord].numNotes >= 4;
 
     // v0.18: the 4th slot is the NINTH on add9 templates, not the seventh
-    roleHeader[3].setText (tr::kChords[chord].semitones[3] > 12 ? "9TH" : roleNames[3],
-                           juce::dontSendNotification);
-
     // v0.19: chord note names spelled by interval letters at the key root
     // (C + minor template -> "C Eb G"; C# major -> "C# E# G#"; add9's 4th slot
-    // is spelled as a NINTH, not a seventh) - updated BEFORE the early exit:
-    // the key can move while nothing else does
+    // is spelled as a NINTH, not a seventh). All of it depends only on
+    // (root, chord): rebuild the strings when either moves - the 30 Hz timer
+    // must not allocate juce::Strings while the session is idle.
     {
         const int rootPcNow = juce::jlimit (0, 11, juce::roundToInt (
             processorRef.apvts.getRawParameterValue (tr::ids::root)->load (std::memory_order_relaxed)));
-        const bool minorChord = tr::kChords[chord].semitones[1] <= 3;
-        const bool flats = tr::keyPrefersFlatsForChord (rootPcNow, minorChord);
-        followInfoView.setNoteNames (
-            tr::spellNote (rootPcNow, flats, tr::kSemiToSteps[0],
-                           (rootPcNow + tr::kChords[chord].semitones[0] + 120) % 12),
-            tr::spellNote (rootPcNow, flats, tr::kSemiToSteps[tr::kChords[chord].semitones[1] & 15],
-                           (rootPcNow + tr::kChords[chord].semitones[1] + 120) % 12),
-            tr::spellNote (rootPcNow, flats, tr::kSemiToSteps[tr::kChords[chord].semitones[2] & 15],
-                           (rootPcNow + tr::kChords[chord].semitones[2] + 120) % 12),
-            tr::spellNote (rootPcNow, flats, tr::kSemiToSteps[tr::kChords[chord].semitones[3] & 15],
-                           (rootPcNow + tr::kChords[chord].semitones[3] + 120) % 12));
+        if (force || rootPcNow != notesCachedRootPc || chord != notesCachedChord)
+        {
+            notesCachedRootPc = rootPcNow;
+            notesCachedChord = chord;
+            roleHeader[3].setText (tr::kChords[chord].semitones[3] > 12 ? "9TH" : roleNames[3],
+                                   juce::dontSendNotification);
+            const bool minorChord = tr::kChords[chord].semitones[1] <= 3;
+            const bool flats = tr::keyPrefersFlatsForChord (rootPcNow, minorChord);
+            followInfoView.setNoteNames (
+                tr::spellNote (rootPcNow, flats, tr::kSemiToSteps[0],
+                               (rootPcNow + tr::kChords[chord].semitones[0] + 120) % 12),
+                tr::spellNote (rootPcNow, flats, tr::kSemiToSteps[tr::kChords[chord].semitones[1] & 15],
+                               (rootPcNow + tr::kChords[chord].semitones[1] + 120) % 12),
+                tr::spellNote (rootPcNow, flats, tr::kSemiToSteps[tr::kChords[chord].semitones[2] & 15],
+                               (rootPcNow + tr::kChords[chord].semitones[2] + 120) % 12),
+                tr::spellNote (rootPcNow, flats, tr::kSemiToSteps[tr::kChords[chord].semitones[3] & 15],
+                               (rootPcNow + tr::kChords[chord].semitones[3] + 120) % 12));
+        }
     }
 
     if (! force && chordTarget == notesChordTarget && seventhOn == seventhColumnOn)

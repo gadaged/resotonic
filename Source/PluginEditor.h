@@ -428,6 +428,10 @@ private:
     // Cached enable-state inputs (timer-guarded so nothing churns at 30 Hz).
     bool notesChordTarget = true;
     int lastTarget = -1;
+    // Cached (root, chord) of the last built note-name spellings; -1 forces
+    // the first build (the spellings are juce::Strings - rebuild only on change).
+    int notesCachedRootPc = -1;
+    int notesCachedChord = -1;
     // Cached (chordTarget, followIdx>0) pair for updateScaleEnableState(),
     // packed as 2*chordTarget + hasFollow; -1 forces the first application.
     int lastScaleState = -1;

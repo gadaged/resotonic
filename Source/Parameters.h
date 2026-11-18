@@ -328,28 +328,43 @@ struct Snapshot
     double sampleRate = 44100.0;
 };
 
+//==============================================================================
+// Audio-thread -> GUI snapshot handoff (seqlock). The audio thread never
+// blocks: it flips a sequence counter odd, copies the payload and flips it
+// back even. The GUI retries when it raced a mid-copy write. A plain
+// triple-buffer here could hand the reader a slot the writer wrapped onto
+// (torn copy -> garbage frequencies reaching juce::Path).
 class SnapshotPublisher
 {
 public:
     void publish (const Snapshot& s) noexcept
     {
-        const int slot = (index.load (std::memory_order_relaxed) + 1) % 3;
-        slots[slot] = s;
-        index.store (slot, std::memory_order_release);
+        const int s1 = seq.load (std::memory_order_relaxed);
+        seq.store (s1 + 1, std::memory_order_relaxed);      // odd: copy in progress
+        std::atomic_thread_fence (std::memory_order_release);
+        data = s;
+        std::atomic_thread_fence (std::memory_order_release);
+        seq.store (s1 + 2, std::memory_order_relaxed);      // even: stable
     }
 
     bool read (Snapshot& out) const noexcept
     {
-        const int slot = index.load (std::memory_order_acquire);
-        if (slot < 0)
-            return false;
-        out = slots[slot];
-        return true;
+        for (int attempt = 0; attempt < 8; ++attempt)
+        {
+            const int s1 = seq.load (std::memory_order_acquire);
+            if (s1 < 2 || (s1 & 1) != 0)
+                continue;                                    // never published / mid-copy
+            out = data;                                      // may tear, checked below
+            std::atomic_thread_fence (std::memory_order_acquire);
+            if (seq.load (std::memory_order_relaxed) == s1)
+                return true;
+        }
+        return false;
     }
 
 private:
-    std::atomic<int> index { -1 };
-    Snapshot slots[3] {};
+    std::atomic<int> seq { 0 };
+    Snapshot data {};
 };
 
 //==============================================================================
@@ -443,25 +458,35 @@ struct CrushScopeFrame
 class CrushScopePublisher
 {
 public:
+    // seqlock, see SnapshotPublisher
     void publish (const CrushScopeFrame& f) noexcept
     {
-        const int slot = (index.load (std::memory_order_relaxed) + 1) % 3;
-        slots[slot] = f;
-        index.store (slot, std::memory_order_release);
+        const int s1 = seq.load (std::memory_order_relaxed);
+        seq.store (s1 + 1, std::memory_order_relaxed);      // odd: copy in progress
+        std::atomic_thread_fence (std::memory_order_release);
+        data = f;
+        std::atomic_thread_fence (std::memory_order_release);
+        seq.store (s1 + 2, std::memory_order_relaxed);      // even: stable
     }
 
     bool read (CrushScopeFrame& out) const noexcept
     {
-        const int slot = index.load (std::memory_order_acquire);
-        if (slot < 0)
-            return false;
-        out = slots[slot];
-        return true;
+        for (int attempt = 0; attempt < 8; ++attempt)
+        {
+            const int s1 = seq.load (std::memory_order_acquire);
+            if (s1 < 2 || (s1 & 1) != 0)
+                continue;                                    // never published / mid-copy
+            out = data;                                      // may tear, checked below
+            std::atomic_thread_fence (std::memory_order_acquire);
+            if (seq.load (std::memory_order_relaxed) == s1)
+                return true;
+        }
+        return false;
     }
 
 private:
-    std::atomic<int> index { -1 };
-    CrushScopeFrame slots[3] {};
+    std::atomic<int> seq { 0 };
+    CrushScopeFrame data {};
 };
 
 //==============================================================================

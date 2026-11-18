@@ -42,6 +42,13 @@ public:
 
     juce::AudioProcessorValueTreeState apvts;
 
+    //=== per-instance UI theme (v0.19.1: plain atomics instead of live-state
+    //=== properties - the host may run the state callbacks off the message
+    //=== thread, and writing the live ValueTree from the editor raced them;
+    //=== the state methods merge these in and out of copies only) ===
+    std::atomic<int> uiThemeLight  { -1 };   // -1 = default (dark), else 0/1
+    std::atomic<int> uiAccentIndex { -1 };   // -1 = default (0), else kAccents index
+
     //=== shared GUI state (thread-safe, see Parameters.h) ===
     tr::SpectrumFifo&      getSpectrumFifo()       { return spectrumFifo; }
     tr::SpectrumFifo&      getInputFifo()          { return inputFifo; }    // raw input mono downmix

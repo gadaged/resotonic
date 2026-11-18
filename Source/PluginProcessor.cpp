@@ -683,12 +683,25 @@ void TonalResonatorAudioProcessor::getStateInformation (juce::MemoryBlock& destD
 {
     auto state = apvts.copyState();
     state.setProperty ("version", JucePlugin_VersionString, nullptr);   // for future state-format migrations
+    // The UI theme lives in plain atomics (see the member comment): merge it
+    // into the COPY - this method may run on any host thread.
+    const int theme  = uiThemeLight.load (std::memory_order_relaxed);
+    const int accent = uiAccentIndex.load (std::memory_order_relaxed);
+    if (theme >= 0)
+        state.setProperty ("theme", theme, nullptr);
+    if (accent >= 0)
+        state.setProperty ("accentName", juce::String (trgui::kAccents[accent].name), nullptr);
     if (auto xml = state.createXml())
         copyXmlToBinary (*xml, destData);
 }
 
 void TonalResonatorAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
+    // replaceState drives ValueTree listeners (attachments touch GUI components),
+    // which is only safe on the message thread. The VST3 wrapper asserts this in
+    // debug only, so a debug build will flag any host (FL autosave / channel
+    // duplication) that breaks the contract.
+    jassert (juce::MessageManager::existsAndIsCurrentThread());
     if (const auto xml = getXmlFromBinary (data, sizeInBytes);
         xml != nullptr && xml->hasTagName (apvts.state.getType()))
     {
@@ -710,13 +723,22 @@ void TonalResonatorAudioProcessor::setStateInformation (const void* data, int si
         // States saved before the "version" attribute load as-is (same format);
         // future format migrations branch on xml->getStringAttribute ("version").
         auto newState = juce::ValueTree::fromXml (*xml);
-        // The editor persists the UI theme as state properties; an incoming
-        // state without them (older copy) must not silently reset the palette
-        // - carry the current properties over when the state brings none.
-        const char* themeProps[] = { "theme", "accentName", "accent" };
-        for (auto* name : themeProps)
-            if (! newState.hasProperty (name) && apvts.state.hasProperty (name))
-                newState.setProperty (name, apvts.state.getProperty (name), nullptr);
+        // The UI theme lives in the atomics (see the member comment): adopt the
+        // incoming values; a state older than the accent-name scheme falls back
+        // to the legacy int index, no theme info at all keeps the current one.
+        if (newState.hasProperty ("theme"))
+            uiThemeLight.store ((int) newState.getProperty ("theme", 0),
+                                std::memory_order_relaxed);
+        const int byName = trgui::accentIndexFromName (newState.getProperty ("accentName").toString());
+        if (byName >= 0)
+            uiAccentIndex.store (byName, std::memory_order_relaxed);
+        else if (newState.hasProperty ("accent"))
+        {
+            const int legacy = (int) newState.getProperty ("accent", 0);
+            if (legacy >= 0 && legacy < trgui::kNumLegacyAccents)
+                uiAccentIndex.store (trgui::kLegacyAccentIndex[legacy],
+                                     std::memory_order_relaxed);
+        }
         apvts.replaceState (newState);
         presetManager.markExternalState();   // the combo no longer matches a factory preset
     }
