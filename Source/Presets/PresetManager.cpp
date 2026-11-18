@@ -12,25 +12,24 @@ constexpr int kNumPresets = 40;
 // Resource names as produced by juce_add_binary_data ('.' and other
 // non-alphanumeric characters are replaced with '_').
 constexpr const char* kPresetNames[kNumPresets] =
-    { "Default", "Warm Body", "Vocal Air", "Glass Shimmer", "Pentatonic Space", "Tape Squash", "Follow Maj7",
-      "GameBoy Rain", "Notch Sculpt", "Octave Bloom", "Air HP", "Low Drone LP", "Pump 1/16", "Sine To Saw",
-      "Formant Voice", "Bell Tree", "Chip Arp", "Bass Eroder", "Glass Sky", "Slow Press", "Sidechain Feel",
-      "Notch EQ Key", "Rain Choir", "Bit Drone",
-      "White Rain", "Noise Soprano", "Chromatic Wash", "Noise Bass", "Sine To Square", "Kick Tuner",
-      "Noise Organ", "Pulse Wash", "Tuned Room", "Bit Storm",
-      "Chip Lead", "GB Keys", "Pixel Kick",
-      "Brick Wall", "Soft Tape", "Bass Pump" };
+    { "Default", "Warm Body", "Vocal Air", "Glass Shimmer", "Pentatonic Space", "Soft Tape", "Follow Maj7",
+      "Low Drone LP", "Octave Bloom", "Formant Voice", "Bell Tree", "Glass Sky", "Air HP",
+      "Pump 1/16", "Pulse Wash", "Sidechain Feel", "Slow Press", "Sine To Saw", "Sine To Square",
+      "Tape Squash", "Bass Pump", "Brick Wall",
+      "Notch Sculpt", "Notch EQ Key", "Kick Tuner",
+      "White Rain", "Rain Choir", "Noise Soprano", "Noise Organ", "Chromatic Wash", "Noise Bass", "Tuned Room",
+      "Chip Lead", "GB Keys", "GameBoy Rain", "Chip Arp", "Pixel Kick", "Bass Eroder", "Bit Drone", "Bit Storm" };
 constexpr const char* kPresetResources[kNumPresets] =
-    { "Default_xml", "WarmBody_xml", "VocalAir_xml", "GlassShimmer_xml", "PentatonicSpace_xml", "TapeSquash_xml",
-      "FollowMaj7_xml", "GameBoyRain_xml", "NotchSculpt_xml", "OctaveBloom_xml", "AirHP_xml", "LowDroneLP_xml",
-      "Pump16_xml", "SineToSaw_xml",
-      "FormantVoice_xml", "BellTree_xml", "ChipArp_xml", "BassEroder_xml", "GlassSky_xml", "SlowPress_xml",
-      "SidechainFeel_xml", "NotchEQKey_xml", "RainChoir_xml", "BitDrone_xml",
-      "WhiteRain_xml", "NoiseSoprano_xml", "ChromaticWash_xml", "NoiseBass_xml", "SineToSquare_xml",
-      "KickTuner_xml",
-      "NoiseOrgan_xml", "PulseWash_xml", "TunedRoom_xml", "BitStorm_xml",
-      "ChipLead_xml", "GBKeys_xml", "PixelKick_xml",
-      "BrickWall_xml", "SoftTape_xml", "BassPump_xml" };
+    { "Default_xml", "WarmBody_xml", "VocalAir_xml", "GlassShimmer_xml", "PentatonicSpace_xml", "SoftTape_xml",
+      "FollowMaj7_xml", "LowDroneLP_xml", "OctaveBloom_xml", "FormantVoice_xml", "BellTree_xml", "GlassSky_xml",
+      "AirHP_xml",
+      "Pump16_xml", "PulseWash_xml", "SidechainFeel_xml", "SlowPress_xml", "SineToSaw_xml", "SineToSquare_xml",
+      "TapeSquash_xml", "BassPump_xml", "BrickWall_xml",
+      "NotchSculpt_xml", "NotchEQKey_xml", "KickTuner_xml",
+      "WhiteRain_xml", "RainChoir_xml", "NoiseSoprano_xml", "NoiseOrgan_xml", "ChromaticWash_xml", "NoiseBass_xml",
+      "TunedRoom_xml",
+      "ChipLead_xml", "GBKeys_xml", "GameBoyRain_xml", "ChipArp_xml", "PixelKick_xml", "BassEroder_xml",
+      "BitDrone_xml", "BitStorm_xml" };
 }
 
 PresetManager::PresetManager (juce::AudioProcessorValueTreeState& state)

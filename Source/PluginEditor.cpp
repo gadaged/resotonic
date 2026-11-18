@@ -98,12 +98,12 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
         };
         addFamily ("DEFAULT",    0,  1);
         addFamily ("BODIES",     1,  7);
-        addFamily ("TEXTURE",    7, 12);
-        addFamily ("DYNAMIC",   12, 20);
-        addFamily ("SURGICAL",  20, 24);
-        addFamily ("NOISE",     24, 34);
-        addFamily ("CHIPTUNE",  34, 37);
-        addFamily ("SQUASH",    37, 40);
+        addFamily ("TEXTURE",    7, 13);
+        addFamily ("DYNAMIC",   13, 19);
+        addFamily ("SQUASH",    19, 22);
+        addFamily ("SURGICAL",  22, 25);
+        addFamily ("NOISE",     25, 32);
+        addFamily ("CHIPTUNE",  32, 40);
         presetBox.setSelectedId (processorRef.getPresetManager().getCurrentPreset() + 1,
                                  juce::dontSendNotification);
     }
@@ -121,12 +121,12 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
         };
         addFamily ("DEFAULT",    0,  1);
         addFamily ("BODIES",     1,  7);
-        addFamily ("TEXTURE",    7, 12);
-        addFamily ("DYNAMIC",   12, 20);
-        addFamily ("SURGICAL",  20, 24);
-        addFamily ("NOISE",     24, 34);
-        addFamily ("CHIPTUNE",  34, 37);
-        addFamily ("SQUASH",    37, 40);
+        addFamily ("TEXTURE",    7, 13);
+        addFamily ("DYNAMIC",   13, 19);
+        addFamily ("SQUASH",    19, 22);
+        addFamily ("SURGICAL",  22, 25);
+        addFamily ("NOISE",     25, 32);
+        addFamily ("CHIPTUNE",  32, 40);
     };
     lastSyncedPreset = processorRef.getPresetManager().getCurrentPreset();
     canvas.addAndMakeVisible (presetBox);
