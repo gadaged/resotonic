@@ -97,7 +97,7 @@ cl %CFLAGS% %INC% %DEFS% ^
 if errorlevel 1 goto :failed
 
 popd
-set "ASAN_OPTIONS=log_path=%~dp0asan_test.log"
+rem ASan prints reports to stderr (captured by the caller's redirection)
 "%~dp0sine_test_asan.exe"
 exit /b %errorlevel%
 
