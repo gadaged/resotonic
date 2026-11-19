@@ -7,3 +7,9 @@ tests/*.exe
 tests/diag_out.txt
 tests/obj/
 tests/*.manifest
+tests/obj-asan/
+tests/*.pdb
+tests/*.log
+tests/asan_test.log*
+tests/asan_run_out.txt
+tests/full_out.txt

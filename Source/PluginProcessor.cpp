@@ -1,4 +1,5 @@
 #include "PluginProcessor.h"
+#include "GUI/LookAndFeel.h"     // trgui accent tables for the state theme merge (header-only, offline builds lack PluginEditor.h)
 #if ! defined (TR_OFFLINE_TEST)
  #include "PluginEditor.h"        // offline tests (TR_OFFLINE_TEST) build without the GUI
 #else
