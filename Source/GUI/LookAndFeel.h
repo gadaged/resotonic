@@ -127,9 +127,8 @@ public:
     // const char* title: no String allocation on the editor's paint path.
     // titleRightInset: shrinks the rect the title is centred in from the
     // right (room for a control in the title row, e.g. the AUTO pill).
-    // origin: the painting component - the title snaps to whole device pixels.
     void drawSectionPanel (juce::Graphics& g, juce::Rectangle<float> bounds, const char* title,
-                           int titleRightInset = 0, const juce::Component* origin = nullptr) const;
+                           int titleRightInset = 0) const;
 
     // Built-in 5x7 bitmap font ("pixel letters"). One fillRect per horizontal
     // pixel run; the const char* overloads keep paint() allocation-free.
@@ -156,6 +155,11 @@ public:
                                       float pixelSize, juce::Colour colour);
     static float pixelTextWidth (const char* text, float pixelSize) noexcept;
     static float pixelTextWidth (const juce::String& text, float pixelSize) noexcept;
+    // v0.20: exposed for the logo image renderer (PixelTitle blits a cached
+    // integer-resolution image instead of drawing through the scaled canvas).
+    static void addPixelGlyph (juce::Path& path, juce::juce_wchar ch, float x, float y,
+                               float pixelSize);
+    static float deviceScaleOf (const juce::Component& origin);
 
     // Vertical room reserved for the section title inside drawSectionPanel().
     static constexpr int sectionTitleHeight = 16;

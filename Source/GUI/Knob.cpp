@@ -63,11 +63,14 @@ void Knob::setPixelKnob (bool pixel)
 
 void Knob::paint (juce::Graphics& g)
 {
-    auto captionRect = getLocalBounds().toFloat().removeFromBottom ((float) captionRowHeight);
-    captionRect = trgui::pixelSnapRect (*this, captionRect);   // v0.20: crisp at fractional scales
+    // v0.20: the caption is a VECTOR text now - crisp at any canvas scale (the
+    // pixel lettering blurred at fractional zooms; the value readouts never did).
+    const auto captionRect = getLocalBounds().toFloat().removeFromBottom ((float) captionRowHeight);
     const auto& pal = trgui::pal (*this);
-    const auto colour = juce::Colour (isEnabled() ? pal.muted : pal.faint);
-    TonalLookAndFeel::drawPixelTextCentred (g, *this, captionRect, captionText, 1.0f, colour);
+    g.setColour (juce::Colour (isEnabled() ? pal.muted : pal.faint));
+    g.setFont (juce::Font (juce::FontOptions (10.0f)));
+    g.drawFittedText (captionText, captionRect.toNearestIntEdges(),
+                      juce::Justification::centred, 1);
 }
 
 void Knob::resized()

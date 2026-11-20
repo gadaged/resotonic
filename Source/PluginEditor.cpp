@@ -108,18 +108,17 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
                                  juce::dontSendNotification);
     }
 
-    // v0.20: the popup is the custom PresetMenuPanel - the editor only builds
-    // the family data (each family stays whole in one column, see the panel)
-    presetBox.fillMenu = [this] (PresetMenuPanel::Families& families)
+    // v0.20: the popup is back to the STOCK juce::PopupMenu (vector font) -
+    // the custom pixel panel fought the window zoom and the user preferred the
+    // classic menu
+    presetBox.fillMenu = [this] (juce::PopupMenu& menu)
     {
         const auto names = processorRef.getPresetManager().getPresetNames();
         auto addFamily = [&] (const char* heading, int from, int to)   // [from, to)
         {
-            PresetMenuPanel::Family f;
-            f.name = heading;
+            menu.addSectionHeader (heading);
             for (int i = from; i < to; ++i)
-                f.items.add ({ i + 1, names[i] });
-            families.add (f);
+                menu.addItem (i + 1, names[i], true, i == lastSyncedPreset);
         };
         addFamily ("DEFAULT",    0,  1);
         addFamily ("BODIES",     1,  7);
@@ -839,7 +838,7 @@ void EditorCanvas::paint (juce::Graphics& g)
         // OUTPUT: the AUTO pill shares the title row - keep the centred
         // title clear of it.
         const int titleInset = std::strcmp (s.title, "OUTPUT") == 0 ? 66 : 0;
-        lnfRef.drawSectionPanel (g, s.bounds.toFloat(), s.title, titleInset, this);
+        lnfRef.drawSectionPanel (g, s.bounds.toFloat(), s.title, titleInset);
     }
 }
 
