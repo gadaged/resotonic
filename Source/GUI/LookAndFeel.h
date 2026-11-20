@@ -141,6 +141,19 @@ public:
                                       const char* text, float pixelSize, juce::Colour colour);
     static void drawPixelTextCentred (juce::Graphics& g, juce::Rectangle<float> rect,
                                       const juce::String& text, float pixelSize, juce::Colour colour);
+    // v0.20: origin-taking variants - the FINAL x,y (after centring) snap to
+    // whole device pixels through the origin component. A rect-level snap is
+    // not enough: the centring step re-introduces fractional offsets, which is
+    // what made some captions (GAIN) blurry while others (DRIVE) stayed crisp.
+    static void drawPixelText (juce::Graphics& g, const juce::Component& origin,
+                               const juce::String& text, float x, float y,
+                               float pixelSize, juce::Colour colour);
+    static void drawPixelTextCentred (juce::Graphics& g, const juce::Component& origin,
+                                      juce::Rectangle<float> rect, const char* text,
+                                      float pixelSize, juce::Colour colour);
+    static void drawPixelTextCentred (juce::Graphics& g, const juce::Component& origin,
+                                      juce::Rectangle<float> rect, const juce::String& text,
+                                      float pixelSize, juce::Colour colour);
     static float pixelTextWidth (const char* text, float pixelSize) noexcept;
     static float pixelTextWidth (const juce::String& text, float pixelSize) noexcept;
 

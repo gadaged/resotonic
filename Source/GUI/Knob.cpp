@@ -67,7 +67,7 @@ void Knob::paint (juce::Graphics& g)
     captionRect = trgui::pixelSnapRect (*this, captionRect);   // v0.20: crisp at fractional scales
     const auto& pal = trgui::pal (*this);
     const auto colour = juce::Colour (isEnabled() ? pal.muted : pal.faint);
-    TonalLookAndFeel::drawPixelTextCentred (g, captionRect, captionText, 1.0f, colour);
+    TonalLookAndFeel::drawPixelTextCentred (g, *this, captionRect, captionText, 1.0f, colour);
 }
 
 void Knob::resized()

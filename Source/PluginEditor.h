@@ -45,7 +45,7 @@ public:
     void paint (juce::Graphics& g) override
     {
         const auto r = trgui::pixelSnapRect (*this, getLocalBounds().toFloat());
-        TonalLookAndFeel::drawPixelTextCentred (g, r,
+        TonalLookAndFeel::drawPixelTextCentred (g, *this, r,
             "RESOTONIC", 3.0f, juce::Colour (trgui::pal (*this).accent));
     }
 
@@ -74,7 +74,7 @@ public:
         g.fillRoundedRectangle (r, 3.0f);
         g.setColour (juce::Colour (pal.frame));
         g.drawRoundedRectangle (r.reduced (0.5f), 3.0f, 1.0f);
-        TonalLookAndFeel::drawPixelTextCentred (g, r, lnf.isLightTheme() ? "LIGHT" : "DARK",
+        TonalLookAndFeel::drawPixelTextCentred (g, *this, r, lnf.isLightTheme() ? "LIGHT" : "DARK",
                                                 1.0f, juce::Colour (pal.text));
     }
 
@@ -205,7 +205,7 @@ public:
                 r.getY() + (float) (i / 2) * (r.getHeight() * 0.5f),
                 r.getWidth() * 0.5f, r.getHeight() * 0.5f);
             cell = trgui::pixelSnapRect (*this, cell);
-            TonalLookAndFeel::drawPixelTextCentred (g, cell,
+            TonalLookAndFeel::drawPixelTextCentred (g, *this, cell,
                 active ? nameText[i] : "-", 2.0f,
                 active ? juce::Colour (tr::kRoleColours[i]) : faint);
         }
@@ -280,7 +280,7 @@ public:
             }
             const auto text = juce::Colour (r.id == currentId && ! r.header ? palette.accent
                                             : r.header ? palette.muted : palette.text);
-            TonalLookAndFeel::drawPixelText (g, r.label, snapped.getX() + 7.0f,
+            TonalLookAndFeel::drawPixelText (g, *this, r.label, snapped.getX() + 7.0f,
                                              snapped.getCentreY() - 7.0f, 2.0f, text);
             if (r.header)
             {

@@ -111,6 +111,17 @@ namespace
         }
     }
 
+    // Uniform design->device scale at the component's position (the editor
+    // canvas scales uniformly) - used to quantize the pixel lettering.
+    float deviceScaleOf (const juce::Component& origin)
+    {
+        const auto g0 = origin.localPointToGlobal (juce::Point<float> (0.0f, 0.0f));
+        const auto g1 = origin.localPointToGlobal (juce::Point<float> (8.0f, 8.0f));
+        const float sx = g1.x - g0.x;
+        const float sy = g1.y - g0.y;
+        return (sx > 0.0f && sy > 0.0f) ? 0.5f * (sx + sy) : 1.0f;
+    }
+
     //==========================================================================
     // Compact LED capsule (~34x14) with an animated round runner. `t` is the
     // animated position, 0 = off (runner left, greys) to 1 = on (runner right,
@@ -327,6 +338,57 @@ void TonalLookAndFeel::drawPixelTextCentred (juce::Graphics& g, juce::Rectangle<
 }
 
 //==============================================================================
+// v0.20: origin-taking variants - the FINAL coordinates snap to whole device
+// pixels. A rect-level snap alone is undone by the centring step (the centred
+// x lands on a half device pixel again), which is exactly why some captions
+// rendered blurry while others stayed crisp.
+void TonalLookAndFeel::drawPixelTextCentred (juce::Graphics& g, const juce::Component& origin,
+                                             juce::Rectangle<float> rect, const char* text,
+                                             float pixelSize, juce::Colour colour)
+{
+    // v0.20: TWO snaps make the lettering crisp at ANY window scale. A design
+    // pixel cell spans (scale x pixelSize) device px - at a fractional zoom
+    // that is e.g. 1.13 device px, and every cell edge anti-aliases into mush
+    // (resizing changed which captions were blurry). So: (1) the pixel size
+    // quantizes to whole device pixels - glyphs are always drawn with integer
+    // cells; (2) the final x,y snap to whole device pixels.
+    const float s       = deviceScaleOf (origin);
+    const float psAdj   = juce::jmax (1.0f, std::round (s * pixelSize)) / s;
+    float x = rect.getCentreX() - pixelTextWidth (text, psAdj) * 0.5f;
+    float y = rect.getCentreY() - 3.5f * psAdj;
+    const auto g0 = origin.localPointToGlobal (juce::Point<float> (x, y));
+    const auto back = origin.getLocalPoint (nullptr,
+        juce::Point<float> (std::floor (g0.x), std::floor (g0.y)));
+    drawPixelText (g, text, back.x, back.y, psAdj, colour);
+}
+
+void TonalLookAndFeel::drawPixelTextCentred (juce::Graphics& g, const juce::Component& origin,
+                                             juce::Rectangle<float> rect, const juce::String& text,
+                                             float pixelSize, juce::Colour colour)
+{
+    const float s       = deviceScaleOf (origin);
+    const float psAdj   = juce::jmax (1.0f, std::round (s * pixelSize)) / s;
+    float x = rect.getCentreX() - pixelTextWidth (text, psAdj) * 0.5f;
+    float y = rect.getCentreY() - 3.5f * psAdj;
+    const auto g0 = origin.localPointToGlobal (juce::Point<float> (x, y));
+    const auto back = origin.getLocalPoint (nullptr,
+        juce::Point<float> (std::floor (g0.x), std::floor (g0.y)));
+    drawPixelText (g, text, back.x, back.y, psAdj, colour);
+}
+
+void TonalLookAndFeel::drawPixelText (juce::Graphics& g, const juce::Component& origin,
+                                      const juce::String& text, float x, float y,
+                                      float pixelSize, juce::Colour colour)
+{
+    const float s       = deviceScaleOf (origin);
+    const float psAdj   = juce::jmax (1.0f, std::round (s * pixelSize)) / s;
+    const auto g0 = origin.localPointToGlobal (juce::Point<float> (x, y));
+    const auto back = origin.getLocalPoint (nullptr,
+        juce::Point<float> (std::floor (g0.x), std::floor (g0.y)));
+    drawPixelText (g, text, back.x, back.y, psAdj, colour);
+}
+
+//==============================================================================
 void TonalLookAndFeel::drawComboBox (juce::Graphics& g, int width, int height, bool,
                                      int, int, int, int, juce::ComboBox& box)
 {
@@ -382,7 +444,7 @@ void TonalLookAndFeel::drawLabel (juce::Graphics& g, juce::Label& label)
         const float x = just.testFlags (juce::Justification::left)  ? r.getX()
                       : just.testFlags (juce::Justification::right) ? r.getRight() - w
                                                                     : r.getCentreX() - w * 0.5f;
-        drawPixelText (g, text, x, r.getCentreY() - 3.5f, 1.0f, colour);
+        drawPixelText (g, label, text, x, r.getCentreY() - 3.5f, 1.0f, colour);
         return;
     }
 
@@ -417,7 +479,7 @@ void TonalLookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleButton& 
         {
             g.setColour (roleCol.withMultipliedAlpha (dim));
             g.fillRoundedRectangle (rr, 3.0f);
-            drawPixelTextCentred (g, rr, button.getButtonText(), 1.0f,
+            drawPixelTextCentred (g, button, rr, button.getButtonText(), 1.0f,
                                   juce::Colour (pal.background).withMultipliedAlpha (dim));
         }
         else
@@ -426,7 +488,7 @@ void TonalLookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleButton& 
             g.fillRoundedRectangle (rr, 3.0f);
             g.setColour (roleCol.withAlpha (0.55f).withMultipliedAlpha (dim));
             g.drawRoundedRectangle (rr.reduced (0.5f), 3.0f, 1.0f);
-            drawPixelTextCentred (g, rr, button.getButtonText(), 1.0f,
+            drawPixelTextCentred (g, button, rr, button.getButtonText(), 1.0f,
                                   roleCol.withAlpha (0.9f).withMultipliedAlpha (dim));
         }
         return;
@@ -449,8 +511,8 @@ void TonalLookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleButton& 
         const auto offColour = juce::Colour (pal.muted).withMultipliedAlpha (dim);
         const auto preRect   = pill.withWidth (capLW + 2.0f).translated (-(capLW + 4.0f), 0.0f);
         const auto postRect  = pill.withLeft (pill.getRight() + 4.0f).withWidth (capRW + 2.0f);
-        drawPixelTextCentred (g, preRect,  capL, 1.0f, offColour.interpolatedWith (litColour, t));
-        drawPixelTextCentred (g, postRect, capR, 1.0f, litColour.interpolatedWith (offColour, t));
+        drawPixelTextCentred (g, button, preRect, capL, 1.0f, offColour.interpolatedWith (litColour, t));
+        drawPixelTextCentred (g, button, postRect, capR, 1.0f, litColour.interpolatedWith (offColour, t));
         return;
     }
 
@@ -469,7 +531,7 @@ void TonalLookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleButton& 
         {
             const auto pill = bounds.removeFromRight (34.0f);
             drawLedPill (g, pal, pill, t, dim);
-            drawPixelTextCentred (g, bounds, caption, 1.0f,
+            drawPixelTextCentred (g, button, bounds, caption, 1.0f,
                                   juce::Colour (pal.muted)
                                       .interpolatedWith (juce::Colour (pal.accent), t)
                                       .withMultipliedAlpha (dim));
@@ -490,7 +552,7 @@ void TonalLookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleButton& 
         g.fillRoundedRectangle (r, 3.0f);
         g.setColour (frameCol);
         g.drawRoundedRectangle (r.reduced (0.5f), 3.0f, 1.0f);
-        drawPixelTextCentred (g, r, button.getButtonText(), 1.0f, textCol);
+        drawPixelTextCentred (g, button, r, button.getButtonText(), 1.0f, textCol);
         return;
     }
 
@@ -518,9 +580,10 @@ void TonalLookAndFeel::drawSectionPanel (juce::Graphics& g, juce::Rectangle<floa
 
     // titleRightInset: room for a control in the title row (OUTPUT's AUTO
     // pill) - the title is centred in the rect remaining right of it.
-    auto titleRect = bounds.removeFromTop ((float) sectionTitleHeight)
-                         .withTrimmedRight ((float) titleRightInset);
-    if (origin != nullptr)
-        titleRect = trgui::pixelSnapRect (*origin, titleRect);   // v0.20: crisp titles
-    drawPixelTextCentred (g, titleRect, title, 1.75f, juce::Colour (pal.muted));  // v0.20: user feedback - headers between the old 2.0 and 1.5
+    const auto titleRect = bounds.removeFromTop ((float) sectionTitleHeight)
+                               .withTrimmedRight ((float) titleRightInset);
+    if (origin != nullptr)   // v0.20: the final title x,y snap to device pixels
+        drawPixelTextCentred (g, *origin, titleRect, title, 1.75f, juce::Colour (pal.muted));
+    else
+        drawPixelTextCentred (g, titleRect, title, 1.75f, juce::Colour (pal.muted));
 }
