@@ -128,6 +128,7 @@ void TonalLookAndFeel::applyUiTheme (bool lightTheme, int newAccentIndex)
     pal = isLight ? trgui::kLightPalette : trgui::kDarkPalette;
     pal.accent = isLight ? trgui::kAccents[accentIndex].onLight
                          : trgui::kAccents[accentIndex].onDark;
+    pixelTextCache.clear();   // the cached lettering carries the old colours
     applyColours();
 }
 
@@ -236,6 +237,8 @@ void TonalLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int wi
 //==============================================================================
 // Pixel font: text is rendered as filled squares, one fillRect per pixel run.
 //==============================================================================
+juce::HashMap<juce::String, juce::Image> TonalLookAndFeel::pixelTextCache;
+
 float TonalLookAndFeel::pixelTextWidth (const char* text, float pixelSize) noexcept
 {
     // 5 columns + 1 column gap per glyph, trailing gap removed.
@@ -381,12 +384,38 @@ void TonalLookAndFeel::drawPixelText (juce::Graphics& g, const juce::Component& 
                                       const juce::String& text, float x, float y,
                                       float pixelSize, juce::Colour colour)
 {
-    const float s       = deviceScaleOf (origin);
-    const float psAdj   = juce::jmax (1.0f, std::round (s * pixelSize)) / s;
-    const auto g0 = origin.localPointToGlobal (juce::Point<float> (x, y));
-    const auto back = origin.getLocalPoint (nullptr,
-        juce::Point<float> (std::floor (g0.x), std::floor (g0.y)));
-    drawPixelText (g, text, back.x, back.y, psAdj, colour);
+    // v0.20: the text run renders ONCE into a cached integer-resolution image
+    // (one glyph cell = round(scale * pixelSize) device px) and blits 1:1 at a
+    // snapped device position - pixel-perfect lettering at any window zoom
+    // (drawing through the scaled canvas anti-aliased the cells into mush).
+    const float s    = deviceScaleOf (origin);
+    const int   cell = juce::jmax (1, (int) std::round (s * pixelSize));
+    const juce::String key = text + "|" + juce::String::toHexString (colour.getARGB())
+                           + "|" + juce::String (cell);
+    auto& img = pixelTextCache.getReference (key);
+    if (img.isNull())
+    {
+        img = juce::Image (juce::Image::ARGB,
+                           juce::jmax (1, text.length() * 6 * cell), 7 * cell, true);
+        juce::Graphics ig (img);
+        juce::Path p;
+        float gx = 0.0f;
+        for (int i = 0; i < text.length(); ++i)
+        {
+            addPixelGlyph (p, text[i], gx, 0.0f, (float) cell);
+            gx += 6.0f * cell;
+        }
+        ig.setColour (colour);
+        ig.fillPath (p);
+        if (pixelTextCache.size() > 300)   // zoom sweeps pile up stale sizes
+            pixelTextCache.clear();
+    }
+    const auto g0  = origin.localPointToGlobal (juce::Point<float> (x, y));
+    const auto org = origin.localPointToGlobal (juce::Point<float> (0.0f, 0.0f));
+    const auto t = juce::AffineTransform::scale (1.0f / s, 1.0f / s)
+                       .translated ((std::floor (g0.x) - org.x) / s,
+                                    (std::floor (g0.y) - org.y) / s);
+    g.drawImageTransformed (img, t);
 }
 
 //==============================================================================
@@ -435,9 +464,21 @@ void TonalLookAndFeel::drawLabel (juce::Graphics& g, juce::Label& label)
         colour = juce::Colour (pal.faint);
     colour = colour.withMultipliedAlpha (dim);
 
-    // v0.20: the trPixelCaption property is retired - ALL labels render with
-    // the vector font (crisp at any canvas scale; the pixel lettering blurred
-    // at fractional zooms no matter how it was snapped).
+    // v0.20: the bitmap-font labels (role headers, PRE-RES) render through the
+    // cached-image path - pixel style, crisp at any canvas scale.
+    if (static_cast<int> (label.getProperties().getWithDefault ("trPixelCaption", 0)) != 0)
+    {
+        const auto& text = label.getText();
+        const auto r = label.getLocalBounds().toFloat();
+        const auto just = label.getJustificationType();
+        const float w = pixelTextWidth (text, 1.0f);
+        const float x = just.testFlags (juce::Justification::left)  ? r.getX()
+                      : just.testFlags (juce::Justification::right) ? r.getRight() - w
+                                                                    : r.getCentreX() - w * 0.5f;
+        drawPixelText (g, label, text, x, r.getCentreY() - 3.5f, 1.0f, colour);
+        return;
+    }
+
     g.setFont (font);
     g.setColour (colour);
     g.drawFittedText (label.getText(), label.getLocalBounds(), label.getJustificationType(),
@@ -459,18 +500,18 @@ void TonalLookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleButton& 
 
     if (static_cast<int> (props.getWithDefault ("trRoleSelect", 0)) != 0)
     {
-        // NOTES role selector (ROOT/3RD/5TH/7TH): vector caption in the role
-        // colour; the selected button is filled with it and flips to a dark
-        // caption. Role colour comes in via the "trRoleColour" property.
+        // NOTES role selector (ROOT/3RD/5TH/7TH): pixel caption in the role
+        // colour (cached-image path, crisp at any scale); the selected button
+        // is filled with it and flips to a dark caption.
         const auto rr = r.reduced (2.0f);
         const auto roleCol = juce::Colour (
             (juce::uint32) (int) props.getWithDefault ("trRoleColour", (int) pal.muted));
-        g.setFont (juce::Font (juce::FontOptions (10.0f).withStyle ("Bold")));
         if (on)
         {
             g.setColour (roleCol.withMultipliedAlpha (dim));
             g.fillRoundedRectangle (rr, 3.0f);
-            g.setColour (juce::Colour (pal.background).withMultipliedAlpha (dim));
+            drawPixelTextCentred (g, button, rr, button.getButtonText(), 1.0f,
+                                  juce::Colour (pal.background).withMultipliedAlpha (dim));
         }
         else
         {
@@ -478,39 +519,38 @@ void TonalLookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleButton& 
             g.fillRoundedRectangle (rr, 3.0f);
             g.setColour (roleCol.withAlpha (0.55f).withMultipliedAlpha (dim));
             g.drawRoundedRectangle (rr.reduced (0.5f), 3.0f, 1.0f);
-            g.setColour (roleCol.withAlpha (0.9f).withMultipliedAlpha (dim));
+            drawPixelTextCentred (g, button, rr, button.getButtonText(), 1.0f,
+                                  roleCol.withAlpha (0.9f).withMultipliedAlpha (dim));
         }
-        g.drawFittedText (button.getButtonText(), rr.toNearestInt(), juce::Justification::centred, 1);
         return;
     }
 
     if (static_cast<int> (props.getWithDefault ("trPixelSwitch", 0)) != 0)
     {
-        // Two-position LED switch: a pill with a runner plus vector captions on
+        // Two-position LED switch: a pill with a runner plus pixel captions on
         // both sides, cross-faded between the inactive and lit colours.
         const auto pill = juce::Rectangle<float> (34.0f, 14.0f).withCentre (r.getCentre());
         drawLedPill (g, pal, pill, t, dim);
 
+        // v0.13: captions come from properties (PRE/POST default); width per
+        // pixel-font glyph (6 px, minus 1 for the string)
         const auto capL = props.getWithDefault ("trSwitchCaptL", "PRE").toString();
         const auto capR = props.getWithDefault ("trSwitchCaptR", "POST").toString();
-        const auto capLW = (float) capL.length() * 7.0f;
-        const auto capRW = (float) capR.length() * 7.0f;
+        const auto capLW = (float) (capL.length() * 6 - 1);
+        const auto capRW = (float) (capR.length() * 6 - 1);
         const auto litColour = juce::Colour (pal.accent).withMultipliedAlpha (dim);
         const auto offColour = juce::Colour (pal.muted).withMultipliedAlpha (dim);
         const auto preRect   = pill.withWidth (capLW + 2.0f).translated (-(capLW + 4.0f), 0.0f);
         const auto postRect  = pill.withLeft (pill.getRight() + 4.0f).withWidth (capRW + 2.0f);
-        g.setFont (juce::Font (juce::FontOptions (10.0f)));
-        g.setColour (offColour.interpolatedWith (litColour, t));
-        g.drawFittedText (capL, preRect.toNearestInt(), juce::Justification::centred, 1);
-        g.setColour (litColour.interpolatedWith (offColour, t));
-        g.drawFittedText (capR, postRect.toNearestInt(), juce::Justification::centred, 1);
+        drawPixelTextCentred (g, button, preRect, capL, 1.0f, offColour.interpolatedWith (litColour, t));
+        drawPixelTextCentred (g, button, postRect, capR, 1.0f, litColour.interpolatedWith (offColour, t));
         return;
     }
 
     if (static_cast<int> (props.getWithDefault ("trLed", 0)) != 0)
     {
         // Compact LED toggle: a capsule with the sliding round runner. An
-        // optional vector caption (button text) sits left of the pill and
+        // optional pixel caption (button text) sits left of the pill and
         // cross-fades muted -> accent with it.
         auto bounds  = button.getLocalBounds().toFloat();
         const auto& caption = button.getButtonText();
@@ -522,11 +562,10 @@ void TonalLookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleButton& 
         {
             const auto pill = bounds.removeFromRight (34.0f);
             drawLedPill (g, pal, pill, t, dim);
-            g.setFont (juce::Font (juce::FontOptions (10.0f).withStyle ("Bold")));
-            g.setColour (juce::Colour (pal.muted)
-                             .interpolatedWith (juce::Colour (pal.accent), t)
-                             .withMultipliedAlpha (dim));
-            g.drawFittedText (caption, bounds.toNearestInt(), juce::Justification::centred, 1);
+            drawPixelTextCentred (g, button, bounds, caption, 1.0f,
+                                  juce::Colour (pal.muted)
+                                      .interpolatedWith (juce::Colour (pal.accent), t)
+                                      .withMultipliedAlpha (dim));
         }
         return;
     }
@@ -534,7 +573,7 @@ void TonalLookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleButton& 
     if (static_cast<int> (props.getWithDefault ("trGlyphButton", 0)) != 0)
     {
         // Micro momentary button (preset prev/next): a small well with a frame
-        // border, the vector glyph centred; border + glyph warm to the accent
+        // border, the pixel glyph centred; border + glyph warm to the accent
         // on hover.
         const auto frameCol = (over ? juce::Colour (pal.accent)
                                     : juce::Colour (pal.frame)).withMultipliedAlpha (dim);
@@ -544,9 +583,7 @@ void TonalLookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleButton& 
         g.fillRoundedRectangle (r, 3.0f);
         g.setColour (frameCol);
         g.drawRoundedRectangle (r.reduced (0.5f), 3.0f, 1.0f);
-        g.setFont (juce::Font (juce::FontOptions (13.0f)));
-        g.setColour (textCol);
-        g.drawFittedText (button.getButtonText(), r.toNearestInt(), juce::Justification::centred, 1);
+        drawPixelTextCentred (g, button, r, button.getButtonText(), 1.0f, textCol);
         return;
     }
 
@@ -564,19 +601,22 @@ void TonalLookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleButton& 
 }
 
 void TonalLookAndFeel::drawSectionPanel (juce::Graphics& g, juce::Rectangle<float> bounds,
-                                         const char* title, int titleRightInset) const
+                                         const char* title, int titleRightInset,
+                                         const juce::Component* origin) const
 {
     g.setColour (juce::Colour (pal.panel));
     g.fillRoundedRectangle (bounds, 6.0f);
     g.setColour (juce::Colour (pal.frame));
     g.drawRoundedRectangle (bounds.reduced (0.5f), 6.0f, 1.0f);
 
-    // v0.20: the section title is a VECTOR caption now - pixel lettering at a
-    // fractional canvas scale anti-aliased into mush on every resize, while
-    // text rendering stays crisp at any scale (the value readouts prove it).
+    // titleRightInset: room for a control in the title row (OUTPUT's AUTO
+    // pill) - the title is centred in the rect remaining right of it.
+    // v0.20: the pixel title renders through the cached-image path (crisp at
+    // any canvas scale).
     const auto titleRect = bounds.removeFromTop ((float) sectionTitleHeight)
                                .withTrimmedRight ((float) titleRightInset);
-    g.setColour (juce::Colour (pal.muted));
-    g.setFont (juce::Font (juce::FontOptions (11.0f).withStyle ("Bold")));
-    g.drawFittedText (title, titleRect.toNearestIntEdges(), juce::Justification::centred, 1);
+    if (origin != nullptr)
+        drawPixelTextCentred (g, *origin, titleRect, title, 2.0f, juce::Colour (pal.muted));
+    else
+        drawPixelTextCentred (g, titleRect, title, 2.0f, juce::Colour (pal.muted));
 }

@@ -1,4 +1,4 @@
-#include "Knob.h"
+﻿#include "Knob.h"
 
 #include "LookAndFeel.h"
 
@@ -63,14 +63,13 @@ void Knob::setPixelKnob (bool pixel)
 
 void Knob::paint (juce::Graphics& g)
 {
-    // v0.20: the caption is a VECTOR text now - crisp at any canvas scale (the
-    // pixel lettering blurred at fractional zooms; the value readouts never did).
-    const auto captionRect = getLocalBounds().toFloat().removeFromBottom ((float) captionRowHeight);
+    // v0.20: the pixel caption renders through the cached-image path - pixel
+    // style, crisp at any canvas scale.
+    auto captionRect = getLocalBounds().toFloat().removeFromBottom ((float) captionRowHeight);
+    captionRect = trgui::pixelSnapRect (*this, captionRect);
     const auto& pal = trgui::pal (*this);
-    g.setColour (juce::Colour (isEnabled() ? pal.muted : pal.faint));
-    g.setFont (juce::Font (juce::FontOptions (10.0f)));
-    g.drawFittedText (captionText, captionRect.toNearestIntEdges(),
-                      juce::Justification::centred, 1);
+    const auto colour = juce::Colour (isEnabled() ? pal.muted : pal.faint);
+    TonalLookAndFeel::drawPixelTextCentred (g, *this, captionRect, captionText, 1.0f, colour);
 }
 
 void Knob::resized()

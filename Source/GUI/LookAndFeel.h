@@ -127,8 +127,10 @@ public:
     // const char* title: no String allocation on the editor's paint path.
     // titleRightInset: shrinks the rect the title is centred in from the
     // right (room for a control in the title row, e.g. the AUTO pill).
+    // origin: the painting component - the pixel title renders through the
+    // cached-image path (crisp at any scale).
     void drawSectionPanel (juce::Graphics& g, juce::Rectangle<float> bounds, const char* title,
-                           int titleRightInset = 0) const;
+                           int titleRightInset = 0, const juce::Component* origin = nullptr) const;
 
     // Built-in 5x7 bitmap font ("pixel letters"). One fillRect per horizontal
     // pixel run; the const char* overloads keep paint() allocation-free.
@@ -170,6 +172,10 @@ private:
     trgui::Palette pal = trgui::kDarkPalette;
     bool isLight = false;
     int accentIndex = 0;
+    // v0.20: cached integer-resolution renders of the pixel lettering (key:
+    // text + colour + device cell size) - pixel style, crisp at any zoom.
+    // Static: the origin-taking drawPixelText is a static member too.
+    static juce::HashMap<juce::String, juce::Image> pixelTextCache;
 };
 
 namespace trgui

@@ -846,7 +846,7 @@ void EditorCanvas::paint (juce::Graphics& g)
         // OUTPUT: the AUTO pill shares the title row - keep the centred
         // title clear of it.
         const int titleInset = std::strcmp (s.title, "OUTPUT") == 0 ? 66 : 0;
-        lnfRef.drawSectionPanel (g, s.bounds.toFloat(), s.title, titleInset);
+        lnfRef.drawSectionPanel (g, s.bounds.toFloat(), s.title, titleInset, this);
     }
 }
 
@@ -897,7 +897,7 @@ void TonalResonatorAudioProcessorEditor::resized()
         // of every combo for the arrow, hence the generous widths)
         keyBox.setBounds (keyRow.removeFromLeft (42));
         keyRow.removeFromLeft (2);
-        keySpellBox.setBounds (keyRow.removeFromLeft (40));
+        keySpellBox.setBounds (keyRow.removeFromLeft (48));
         keyRow.removeFromLeft (2);
         targetBox.setBounds (keyRow);
 
@@ -1032,7 +1032,7 @@ void TonalResonatorAudioProcessorEditor::resized()
         auto knobRow = a.removeFromTop (74);
         a.removeFromTop (2);
         // LED switch: PRE caption + pill + POST caption (17 + 4 + 34 + 4 + 23).
-        crushPosButton.setBounds (a.removeFromTop (20).withSizeKeepingCentre (88, 14));   // v0.20: POST clipped at 82 (read as POS?)
+        crushPosButton.setBounds (a.removeFromTop (20).withSizeKeepingCentre (96, 14));   // v0.20: the POST caption needs its full zone
 
         crushBitsKnob.setBounds (knobRow.removeFromLeft (knobRow.getWidth() / 3));
         crushRateKnob.setBounds (knobRow.removeFromLeft (knobRow.getWidth() / 3));

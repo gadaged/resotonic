@@ -113,10 +113,8 @@ public:
         g.fillRoundedRectangle (r, 3.0f);
         g.setColour (juce::Colour (pal.frame));
         g.drawRoundedRectangle (r.reduced (0.5f), 3.0f, 1.0f);
-        g.setFont (juce::Font (juce::FontOptions (10.0f)));
-        g.setColour (juce::Colour (pal.text));
-        g.drawFittedText (lnf.isLightTheme() ? "LIGHT" : "DARK", r.toNearestInt(),
-                          juce::Justification::centred, 1);
+        TonalLookAndFeel::drawPixelTextCentred (g, *this, r, lnf.isLightTheme() ? "LIGHT" : "DARK",
+                                                1.0f, juce::Colour (pal.text));
     }
 
     void mouseUp (const juce::MouseEvent& e) override
@@ -246,10 +244,9 @@ public:
                 r.getY() + (float) (i / 2) * (r.getHeight() * 0.5f),
                 r.getWidth() * 0.5f, r.getHeight() * 0.5f);
             cell = trgui::pixelSnapRect (*this, cell);
-            g.setFont (juce::Font (juce::FontOptions (12.0f).withStyle ("Bold")));
-            g.setColour (active ? juce::Colour (tr::kRoleColours[i]) : faint);
-            g.drawFittedText (active ? nameText[i] : "-", cell.toNearestInt(),
-                              juce::Justification::centred, 1);
+            TonalLookAndFeel::drawPixelTextCentred (g, *this, cell,
+                active ? nameText[i] : "-", 2.0f,
+                active ? juce::Colour (tr::kRoleColours[i]) : faint);
         }
     }
 
@@ -458,15 +455,6 @@ public:
             {
                 l->setBounds (getLocalBounds().reduced (6, 2).removeFromRight (getWidth() - 36));
                 l->setText (getText(), juce::dontSendNotification);
-                l->setColour (juce::Label::backgroundColourId, juce::Colours::red);   // PROBE
-                l->setColour (juce::Label::textColourId, juce::Colours::yellow);      // PROBE
-                l->setOpaque (false);
-            }
-        for (auto* c : getChildren())
-            {
-                auto nm = c->getName();
-                c->getProperties().set ("probe", 1);
-                (void) nm;
             }
     }
 
