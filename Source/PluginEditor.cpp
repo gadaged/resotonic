@@ -108,17 +108,19 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
                                  juce::dontSendNotification);
     }
 
-    // v0.20: the popup is back to the STOCK juce::PopupMenu (vector font) -
-    // the custom pixel panel fought the window zoom and the user preferred the
-    // classic menu
-    presetBox.fillMenu = [this] (juce::PopupMenu& menu)
+    // v0.20: the popup is the custom PresetMenuPanel with VECTOR text - the
+    // editor only builds the family data (each family stays whole in one
+    // column, see the panel)
+    presetBox.fillMenu = [this] (PresetMenuPanel::Families& families)
     {
         const auto names = processorRef.getPresetManager().getPresetNames();
         auto addFamily = [&] (const char* heading, int from, int to)   // [from, to)
         {
-            menu.addSectionHeader (heading);
+            PresetMenuPanel::Family f;
+            f.name = heading;
             for (int i = from; i < to; ++i)
-                menu.addItem (i + 1, names[i], true, i == lastSyncedPreset);
+                f.items.add ({ i + 1, names[i] });
+            families.add (f);
         };
         addFamily ("DEFAULT",    0,  1);
         addFamily ("BODIES",     1,  7);
@@ -389,8 +391,8 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
     filterFreqKnob.setTextSuffix (" Hz");
     canvas.addAndMakeVisible (filterQKnob);
     filterQKnob.attach (processorRef.apvts, tr::ids::filterQ);
-    for (auto* knob : { &filterFreqKnob, &filterQKnob })
-        knob->setPixelKnob();
+    // v0.20: the segmented "pixel" arc is retired - every knob uses the same
+    // smooth arc (user feedback: the mixed styles looked odd)
 
     // Row 2: BITCRUSH (compact knobs: the scope below shows what they do)
     canvas.addAndMakeVisible (crushBitsKnob);
@@ -401,9 +403,6 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
     canvas.addAndMakeVisible (crushMixKnob);
     crushMixKnob.attach (processorRef.apvts, tr::ids::crushMix);
     crushMixKnob.setTextSuffix ("%");
-    // v0.12: value readouts are shown again - the wider cells fit "48000 Hz"
-    for (auto* knob : { &crushBitsKnob, &crushRateKnob, &crushMixKnob })
-        knob->setPixelKnob();
 
     crushPosButton.setButtonText ({});   // PRE/POST captions are drawn by the LnF
     crushPosButton.getProperties().set ("trPixelSwitch", 1);
@@ -743,6 +742,15 @@ void TonalResonatorAudioProcessorEditor::syncPresetSelection()
     if (presetBox.isPopupActive())
         return;
     const int current = processorRef.getPresetManager().getCurrentPreset();
+    // v0.20: a state that matches no factory preset (the host restored its own
+    // parameters) leaves current < 0 - display the Default entry selected, an
+    // empty combo looked broken (user request)
+    if (current < 0 && presetBox.getSelectedId() == 0)
+    {
+        presetBox.setSelectedId (1, juce::dontSendNotification);   // display-only: "Default"
+        lastSyncedPreset = current;
+        return;
+    }
     if (current == lastSyncedPreset)
         return;
     lastSyncedPreset = current;

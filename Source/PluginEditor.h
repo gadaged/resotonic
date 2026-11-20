@@ -246,9 +246,10 @@ public:
                 r.getY() + (float) (i / 2) * (r.getHeight() * 0.5f),
                 r.getWidth() * 0.5f, r.getHeight() * 0.5f);
             cell = trgui::pixelSnapRect (*this, cell);
-            TonalLookAndFeel::drawPixelTextCentred (g, *this, cell,
-                active ? nameText[i] : "-", 2.0f,
-                active ? juce::Colour (tr::kRoleColours[i]) : faint);
+            g.setFont (juce::Font (juce::FontOptions (12.0f).withStyle ("Bold")));
+            g.setColour (active ? juce::Colour (tr::kRoleColours[i]) : faint);
+            g.drawFittedText (active ? nameText[i] : "-", cell.toNearestInt(),
+                              juce::Justification::centred, 1);
         }
     }
 
@@ -273,27 +274,200 @@ public:
 // prev/next pills.
 
 //==============================================================================
-// v0.20: the preset popup is back to the STOCK juce::PopupMenu (vector font,
-// stock theme) - the custom pixel panel fought the window zoom and the user
-// preferred the classic menu.
+// v0.20: the custom preset popup with VECTOR text. Families are laid out as
+// COMPLETE blocks (header + all its presets inside one column), so a category
+// header can never be orphaned at a column break - the stock menu's flow left
+// SQUASH's header behind at the bottom of a column. Colours come from a
+// palette COPY (a callout's own LnF chain may be the default JUCE one).
+class PresetMenuPanel : public juce::Component
+{
+public:
+    struct Item  { int id; juce::String name; };
+    struct Family { juce::String name; juce::Array<Item> items; };
+    using Families = juce::Array<Family>;
+
+    PresetMenuPanel (const Families& fams, int selectedPresetId,
+                     const trgui::Palette& p, std::function<void (int)> pick)
+        : palette (p), currentId (selectedPresetId), onPick (std::move (pick))
+    {
+        buildLayout (fams);
+    }
+
+    ~PresetMenuPanel() override
+    {
+        if (onClose)
+            onClose();
+    }
+
+    void setOnClose (std::function<void()> f) { onClose = std::move (f); }
+
+    void paint (juce::Graphics& g) override
+    {
+        g.setColour (juce::Colour (palette.inset));
+        g.fillRoundedRectangle (getLocalBounds().toFloat(), 4.0f);
+        g.setColour (juce::Colour (palette.frame));
+        g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (0.5f), 4.0f, 1.0f);
+
+        for (int i = 0; i < rows.size(); ++i)
+        {
+            const auto& r = rows.getReference (i);
+            const auto snapped = trgui::pixelSnapRect (*this, r.bounds);
+            if (i == hoverRow && ! r.header)
+            {
+                g.setColour (juce::Colour (palette.frame));
+                g.fillRect (snapped);
+            }
+            g.setFont (juce::Font (juce::FontOptions (r.header ? 11.0f : 13.0f)
+                                       .withStyle (r.header ? "Bold" : "Regular")));
+            g.setColour (juce::Colour (r.id == currentId && ! r.header ? palette.accent
+                                            : r.header ? palette.muted : palette.text));
+            g.drawFittedText (r.label, snapped.toNearestInt(),
+                              juce::Justification::centredLeft, 1);
+            if (r.header)
+            {
+                g.setColour (juce::Colour (palette.frame).withAlpha (0.45f));
+                g.fillRect (snapped.getX() + 6.0f, snapped.getBottom() - 2.0f,
+                            snapped.getWidth() - 12.0f, 1.0f);
+            }
+        }
+    }
+
+    void mouseMove (const juce::MouseEvent& e) override
+    {
+        const int hit = rowAt (e.position);
+        if (hit != hoverRow)
+        {
+            hoverRow = hit;
+            repaint();
+        }
+    }
+
+    void mouseExit (const juce::MouseEvent&) override
+    {
+        if (hoverRow != -1)
+        {
+            hoverRow = -1;
+            repaint();
+        }
+    }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        const int hit = rowAt (e.position);
+        if (hit < 0 || rows.getReference (hit).header)
+            return;
+        const int id = rows.getReference (hit).id;
+        if (onPick)
+            onPick (id);
+        if (auto* box = findParentComponentOfClass<juce::CallOutBox>())
+            box->dismiss();
+    }
+
+private:
+    struct Row { juce::Rectangle<float> bounds; juce::String label; int id; bool header; };
+
+    int rowAt (juce::Point<float> pos) const
+    {
+        for (int i = 0; i < rows.size(); ++i)
+            if (rows.getReference (i).bounds.contains (pos))
+                return i;
+        return -1;
+    }
+
+    void buildLayout (const Families& fams)
+    {
+        constexpr float rowH = 26.0f, headerH = 30.0f, famGap = 8.0f, pad = 8.0f, colGap = 12.0f;
+        int maxChars = 8;
+        for (const auto& f : fams)
+        {
+            maxChars = juce::jmax (maxChars, (int) f.name.length());
+            for (const auto& it : f.items)
+                maxChars = juce::jmax (maxChars, (int) it.name.length());
+        }
+        const float colW = (float) maxChars * 7.5f + 26.0f;
+
+        // total content height -> pick 1-3 columns so the panel fits the screen
+        float total = 0.0f;
+        for (const auto& f : fams)
+            total += headerH + f.items.size() * rowH + famGap;
+        const auto screen = juce::Desktop::getInstance().getDisplays()
+                                .getPrimaryDisplay()->userArea.toFloat();
+        int columns = 1;
+        while (columns < 3 && total / (float) columns > screen.getHeight() - 160.0f)
+            ++columns;
+        const float target = juce::jmax (total / (float) columns, headerH + rowH + famGap);
+
+        // greedy pack: whole families per column, a new column starts when the
+        // current one would exceed the target (and only between families)
+        float colX = pad;
+        float y = pad, colMax = 0.0f;
+        int used = 1;
+        for (const auto& f : fams)
+        {
+            const float block = headerH + f.items.size() * rowH;
+            if (y > pad && y - pad + block > target && used < columns)
+            {
+                colMax = juce::jmax (colMax, y - pad + famGap);
+                colX += colW + colGap;
+                y = pad;
+                ++used;
+            }
+            rows.add ({ { colX, y, colW, headerH - 6.0f }, f.name, 0, true });
+            y += headerH;
+            for (const auto& it : f.items)
+            {
+                rows.add ({ { colX, y, colW, rowH }, it.name, it.id, false });
+                y += rowH;
+            }
+            y += famGap;
+        }
+        colMax = juce::jmax (colMax, y - pad);
+        setSize ((int) (pad + used * colW + (used - 1) * colGap + pad),
+                 (int) (pad + colMax + pad - famGap + 2.0f));
+    }
+
+    const trgui::Palette palette;
+    int currentId = 0;
+    std::function<void (int)> onPick;
+    std::function<void()> onClose;
+    juce::Array<Row> rows;
+    int hoverRow = -1;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PresetMenuPanel)
+};
+
 class PresetBox : public juce::ComboBox
 {
 public:
     PresetBox() = default;
 
     std::function<void (int delta)> onWheelStep;
-    // v0.19: the editor builds the grouped preset menu (families as section
-    // headings); the popup flows into 2-3 columns instead of one long strip
-    std::function<void (juce::PopupMenu&)> fillMenu;
+    // v0.20: the editor builds the family data for the custom preset panel -
+    // each family stays whole inside one column (no orphaned headers)
+    std::function<void (PresetMenuPanel::Families&)> fillMenu;
 
     void resized() override
     {
         juce::ComboBox::resized();
-        // v0.20: the stock combo text label hugs the left border - give it air
-        // (the label is a private child; shift whatever Label the base created)
+        // v0.20: the stock combo text label hugs the left border AND is created
+        // lazily by lookAndFeelChanged - after setSelectedId ran, so its text
+        // would stay empty forever. Size it explicitly (air on both sides) and
+        // sync the text from the current selection.
         for (auto* c : getChildren())
             if (auto* l = dynamic_cast<juce::Label*> (c))
-                l->setBounds (l->getBounds().translated (6, 0));
+            {
+                l->setBounds (getLocalBounds().reduced (6, 2).removeFromRight (getWidth() - 36));
+                l->setText (getText(), juce::dontSendNotification);
+                l->setColour (juce::Label::backgroundColourId, juce::Colours::red);   // PROBE
+                l->setColour (juce::Label::textColourId, juce::Colours::yellow);      // PROBE
+                l->setOpaque (false);
+            }
+        for (auto* c : getChildren())
+            {
+                auto nm = c->getName();
+                c->getProperties().set ("probe", 1);
+                (void) nm;
+            }
     }
 
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& wheel) override
@@ -310,26 +484,30 @@ public:
             juce::ComboBox::showPopup();
             return;
         }
-        juce::PopupMenu menu;
-        menu.setLookAndFeel (&getLookAndFeel());   // keep the plugin theme (the stock popup does this too)
-        fillMenu (menu);
-        menu.showMenuAsync (juce::PopupMenu::Options()
-                                .withTargetComponent (this)
-                                .withMinimumNumColumns (2)
-                                .withMaximumNumColumns (3),
-                            [safe = juce::Component::SafePointer<juce::ComboBox> (this)] (int result)
-                            {
-                                if (safe == nullptr)
-                                    return;
-                                // audit fix: reset menuActive exactly like the
-                                // stock combo callback - without hidePopup()
-                                // the latch stays true and the popup (and the
-                                // wheel stepping, guarded by isPopupActive)
-                                // never works again
-                                safe->hidePopup();
-                                if (result > 0)
-                                    safe->setSelectedId (result, juce::sendNotificationAsync);
-                            });
+        PresetMenuPanel::Families families;
+        fillMenu (families);
+        if (families.isEmpty())
+        {
+            juce::ComboBox::showPopup();
+            return;
+        }
+        auto* panel = new PresetMenuPanel (families, getSelectedId(), trgui::pal (*this),
+                                           [safe = juce::Component::SafePointer<juce::ComboBox> (this)] (int id)
+                                           {
+                                               if (safe == nullptr)
+                                                   return;
+                                               safe->setSelectedId (id, juce::sendNotificationAsync);
+                                           });
+        panel->setOnClose ([safe = juce::Component::SafePointer<PresetBox> (this)]
+                           {
+                               if (safe == nullptr)
+                                   return;
+                               // clear the stock combo latch (isPopupActive) so
+                               // wheel stepping works again
+                               safe->hidePopup();
+                           });
+        juce::CallOutBox::launchAsynchronously (std::unique_ptr<juce::Component> (panel),
+                                                getScreenBounds(), nullptr);
     }
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PresetBox)
