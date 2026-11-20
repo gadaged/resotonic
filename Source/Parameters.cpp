@@ -182,6 +182,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     layout.add (std::make_unique<AudioParameterBool> (
         ParameterID { ids::autoGain, 1 }, "Auto Gain", false));
 
+    // v0.20, appended last: the KEY/CHORD spelling override - Auto keeps the
+    // musically conventional accidental per key (the old behaviour), Sharps /
+    // Flats force the spelling (an explicit Eb major, D# minor etc.)
+    layout.add (std::make_unique<AudioParameterChoice> (
+        ParameterID { ids::keyAccidental, 1 }, "Key Spelling",
+        StringArray { "Auto", "Sharps", "Flats" }, 0));
+
     return layout;
 }
 

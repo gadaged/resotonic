@@ -108,16 +108,18 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
                                  juce::dontSendNotification);
     }
 
-    // v0.19: the popup is built by the same family layout, shown as a
-    // 2-3 column menu (see PresetBox::showPopup)
-    presetBox.fillMenu = [this] (juce::PopupMenu& menu)
+    // v0.20: the popup is the custom PresetMenuPanel - the editor only builds
+    // the family data (each family stays whole in one column, see the panel)
+    presetBox.fillMenu = [this] (PresetMenuPanel::Families& families)
     {
         const auto names = processorRef.getPresetManager().getPresetNames();
         auto addFamily = [&] (const char* heading, int from, int to)   // [from, to)
         {
-            menu.addSectionHeader (heading);
+            PresetMenuPanel::Family f;
+            f.name = heading;
             for (int i = from; i < to; ++i)
-                menu.addItem (i + 1, names[i], true, i == lastSyncedPreset);
+                f.items.add ({ i + 1, names[i] });
+            families.add (f);
         };
         addFamily ("DEFAULT",    0,  1);
         addFamily ("BODIES",     1,  7);
@@ -206,6 +208,13 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
 
     keyBox.addItemList (juce::StringArray (tr::kNoteNames, 12), 1);
     canvas.addAndMakeVisible (keyBox);
+    // v0.20: the key/chord accidental spelling - Auto keeps the conventional
+    // per-key choice, Sharps/Flats force it (an explicit Eb major etc.)
+    keySpellBox.addItem ("Auto", 1);
+    keySpellBox.addItem ("Sharps", 2);
+    keySpellBox.addItem ("Flats", 3);
+    keySpellBox.setTooltip ("Key spelling: Auto = conventional accidentals per key; Sharps/Flats force every note sharp or flat");
+    canvas.addAndMakeVisible (keySpellBox);
     fillComboFromParameter (targetBox, tr::ids::target);
     canvas.addAndMakeVisible (targetBox);
     for (const auto& s : tr::kScales)
@@ -384,6 +393,7 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
     // need external attachments here. followBox and chordBox are written
     // manually - see applyChordSourceSelection / applyChordSelection.
     rootAttachment       = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (processorRef.apvts, tr::ids::root,       keyBox);
+    keySpellAttachment   = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (processorRef.apvts, tr::ids::keyAccidental, keySpellBox);
     targetAttachment     = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (processorRef.apvts, tr::ids::target,     targetBox);
     scaleAttachment      = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (processorRef.apvts, tr::ids::scale,      scaleBox);
     syncAttachment       = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (processorRef.apvts, tr::ids::sync,       syncBox);
@@ -608,14 +618,22 @@ void TonalResonatorAudioProcessorEditor::updateNotesEnableState (bool force)
     {
         const int rootPcNow = juce::jlimit (0, 11, juce::roundToInt (
             processorRef.apvts.getRawParameterValue (tr::ids::root)->load (std::memory_order_relaxed)));
-        if (force || rootPcNow != notesCachedRootPc || chord != notesCachedChord)
+        // v0.20: the spelling override (0 auto, 1 sharps, 2 flats) also
+        // rebuilds the names
+        const int accIdx = juce::jlimit (0, 2, juce::roundToInt (
+            processorRef.apvts.getRawParameterValue (tr::ids::keyAccidental)->load (std::memory_order_relaxed)));
+        if (force || rootPcNow != notesCachedRootPc || chord != notesCachedChord
+                || accIdx != notesCachedAcc)
         {
             notesCachedRootPc = rootPcNow;
             notesCachedChord = chord;
+            notesCachedAcc = accIdx;
             roleHeader[3].setText (tr::kChords[chord].semitones[3] > 12 ? "9TH" : roleNames[3],
                                    juce::dontSendNotification);
             const bool minorChord = tr::kChords[chord].semitones[1] <= 3;
-            const bool flats = tr::keyPrefersFlatsForChord (rootPcNow, minorChord);
+            const bool flats = accIdx == 2 ? true
+                             : accIdx == 1 ? false
+                             : tr::keyPrefersFlatsForChord (rootPcNow, minorChord);
             followInfoView.setNoteNames (
                 tr::spellNote (rootPcNow, flats, tr::kSemiToSteps[0],
                                (rootPcNow + tr::kChords[chord].semitones[0] + 120) % 12),
@@ -723,6 +741,7 @@ void TonalResonatorAudioProcessorEditor::timerCallback()
     // Child components only: the meter/env/transfer/crush/follow views each
     // repaint just themselves (and only when their values moved) - never the
     // window.
+    processorRef.publishPredictedSnapshotIfIdle();   // v0.20: keep the spectrum live while bypassed
     meter.update();
     envBar.update();
     transferView.update();
@@ -793,7 +812,10 @@ void TonalResonatorAudioProcessorEditor::resized()
         auto a = sections[0].bounds.reduced (6).withTrimmedTop (TonalLookAndFeel::sectionTitleHeight);
 
         auto keyRow = a.removeFromTop (18);              a.removeFromTop (1);
-        keyBox.setBounds (keyRow.removeFromLeft ((keyRow.getWidth() - 4) / 2));
+        // v0.20: three-way - key (short names), the spelling override, target
+        keyBox.setBounds (keyRow.removeFromLeft (40));
+        keyRow.removeFromLeft (4);
+        keySpellBox.setBounds (keyRow.removeFromLeft (44));
         keyRow.removeFromLeft (4);
         targetBox.setBounds (keyRow);
 

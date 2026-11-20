@@ -239,6 +239,7 @@ namespace ids
     constexpr const char* squashTrigPitch = "squashTrigPitch";
     constexpr const char* harmSpread = "harmSpread";  // v0.18: every harmonic into its own octave band
     constexpr const char* autoGain   = "autoGain";    // v0.18: match wet loudness to the dry input
+    constexpr const char* keyAccidental = "keyAccidental"; // v0.20: key/chord spelling override (0 auto, 1 sharps, 2 flats)
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
@@ -361,6 +362,10 @@ public:
         }
         return false;
     }
+
+    // v0.20: raw sequence value - an unchanged sequence between two GUI ticks
+    // means the audio thread stopped publishing (the host bypassed the plugin)
+    int seqValue() const noexcept { return seq.load (std::memory_order_relaxed); }
 
 private:
     std::atomic<int> seq { 0 };

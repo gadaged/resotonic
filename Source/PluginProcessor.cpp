@@ -746,6 +746,115 @@ void TonalResonatorAudioProcessor::setStateInformation (const void* data, int si
 }
 
 //==============================================================================
+// v0.20: the display when the host bypasses the plugin. The host stops calling
+// processBlock on bypassed channels - the snapshot flow stops and the spectrum
+// would freeze over the knobs. The editor's timer calls this: an unchanged
+// seqlock sequence between ticks means the audio path is idle, so publish the
+// parameter-only predicted layout (and only when the display-relevant
+// parameters actually moved). On the bypass-toggle instant the audio thread
+// may race this publish - both writers emit finite data and the seqlock
+// reader re-syncs on the next tick, so the worst case is one glitched frame.
+void TonalResonatorAudioProcessor::publishPredictedSnapshotIfIdle()
+{
+    const int seq = snapshotPub.seqValue();
+    if (seq != lastPubSeq)
+    {
+        lastPubSeq = seq;
+        return;
+    }
+    const auto cs = makePredictedSnapshot();
+    int fp = 17;
+    auto mix = [&fp] (float v)
+    {
+        int iv;
+        std::memcpy (&iv, &v, 4);
+        fp = fp * 31 + iv;
+    };
+    mix ((float) cs.numSlots);
+    for (int k = 0; k < tr::kMaxSlots; ++k)
+    {
+        mix (cs.slotFreqs[k]);
+        mix (cs.slotGainsDb[k]);
+        mix (cs.slotWidthMults[k]);
+    }
+    mix (cs.overtonesDb);
+    mix (cs.rolloffDbOct);
+    mix (cs.widthSt);
+    mix (cs.residual);
+    // the octave/spread placement lives outside the ControlSnapshot
+    mix (finiteOr (allOctParam->load(), 0.0f));
+    mix (finiteOr (allOctRootParam->load(), 0.0f));
+    mix (finiteOr (allOctThirdParam->load(), 0.0f));
+    mix (finiteOr (allOctFifthParam->load(), 0.0f));
+    mix (finiteOr (allOctSeventhParam->load(), 0.0f));
+    mix (finiteOr (harmonicsParam->load(), 0.0f));
+    mix (finiteOr (harmSpreadParam->load(), 0.0f));
+    if (fp == lastIdleFp)
+        return;
+    lastIdleFp = fp;
+    engine.publishPredictedSnapshot (cs, snapshotPub);
+}
+
+tr::ControlSnapshot TonalResonatorAudioProcessor::makePredictedSnapshot() const
+{
+    // the display-relevant slice of the processBlock snapshot, built from the
+    // current parameters WITHOUT runtime follow state (the static chord /
+    // scale / chromatic template - follow needs the audio path anyway)
+    tr::ControlSnapshot cs;
+    const int rootPc    = juce::jlimit (0, 11, juce::roundToInt (rootParam->load()));
+    const int octave    = juce::jlimit (1, 6, juce::roundToInt (octaveParam->load()));
+    const int scaleIdx  = juce::jlimit (0, tr::kNumScales - 1, juce::roundToInt (scaleParam->load()));
+    const int chordIdx  = juce::jlimit (0, tr::kNumChords - 1, juce::roundToInt (chordParam->load()));
+    const int targetIdx = juce::jlimit (0, 2, juce::roundToInt (targetParam->load()));
+    const float noteGainsDb[tr::kMaxNotes] = { finiteOr (gainRootParam->load(), 0.0f),
+                                               finiteOr (gainThirdParam->load(), 0.0f),
+                                               finiteOr (gainFifthParam->load(), 0.0f),
+                                               finiteOr (gainSeventhParam->load(), 0.0f) };
+    const float fineCents[tr::kMaxNotes] = { finiteOr (fineRootParam->load(), 0.0f),
+                                             finiteOr (fineThirdParam->load(), 0.0f),
+                                             finiteOr (fineFifthParam->load(), 0.0f),
+                                             finiteOr (fineSeventhParam->load(), 0.0f) };
+    const float widthMults[tr::kMaxNotes] = { finiteOr (widthRootParam->load(), 1.0f),
+                                              finiteOr (widthThirdParam->load(), 1.0f),
+                                              finiteOr (widthFifthParam->load(), 1.0f),
+                                              finiteOr (widthSeventhParam->load(), 1.0f) };
+    cs.overtonesDb  = finiteOr (overtonesParam->load(), 0.0f);
+    cs.rolloffDbOct = finiteOr (rolloffParam->load(), 0.0f);
+    cs.widthSt      = finiteOr (widthParam->load(), 1.0f);
+    cs.residual     = finiteOr (residualParam->load(), 100.0f) / 100.0f;
+
+    const double baseMidi = 12.0 * (octave + 1) + rootPc;
+    const double fineRootFactor = std::pow (2.0, fineCents[0] / 1200.0);
+    int slotSemis[tr::kMaxSlots] = {};
+
+    if (targetIdx == 1 || targetIdx == 2)
+    {
+        cs.numSlots = (targetIdx == 1) ? tr::kScales[scaleIdx].numDegrees : 12;
+        for (int k = 0; k < cs.numSlots; ++k)
+        {
+            slotSemis[k] = (targetIdx == 1) ? tr::degreeToSemitone (scaleIdx, k) : k;
+            cs.slotGainsDb[k]    = noteGainsDb[0];
+            cs.slotWidthMults[k] = 1.0f;
+            cs.slotFreqs[k] = (float) (tr::midiToFreq (baseMidi + slotSemis[k]) * fineRootFactor);
+        }
+    }
+    else
+    {
+        cs.numSlots = tr::kMaxNotes;
+        tr::templateChordSemitones (chordIdx, slotSemis);
+        for (int n = 0; n < tr::kMaxNotes; ++n)
+        {
+            cs.slotGainsDb[n]    = noteGainsDb[n];
+            cs.slotWidthMults[n] = widthMults[n];
+            cs.slotFreqs[n] = slotSemis[n] < 0 ? 0.0f
+                : (float) (tr::midiToFreq (baseMidi + slotSemis[n])
+                           * std::pow (2.0, fineCents[n] / 1200.0));
+        }
+    }
+    return cs;
+}
+
+//==============================================================================
 // Factory function required by the JUCE plugin wrappers
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {

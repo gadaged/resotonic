@@ -322,4 +322,43 @@ void ResonatorEngine::process (juce::AudioBuffer<float>& buffer, const ControlSn
     pub.publish (snap);
 }
 
+//==============================================================================
+// v0.20: parameter-only layout snapshot for the GUI. When the host bypasses
+// the plugin the audio thread stops running (no processBlock -> no snapshots)
+// and the display would freeze; the editor publishes this predicted layout
+// instead - band positions and target gains straight from the ControlSnapshot,
+// no audio involved. Same placement formulas as the coefficient update.
+void ResonatorEngine::publishPredictedSnapshot (const ControlSnapshot& cs, SnapshotPublisher& pub)
+{
+    Snapshot snap;
+    snap.sampleRate = currentSampleRate;
+    for (int n = 0; n < kMaxNotes; ++n)
+        snap.noteFreqs[n] = n < cs.numSlots ? cs.slotFreqs[n] : 0.0f;
+
+    const float nyq = 0.5f * (float) currentSampleRate;
+    const int harmMax = juce::jlimit (1, kMaxHarmonics,
+                                      juce::jmin (cs.numHarmonics, kMaxBands / juce::jlimit (1, kMaxSlots, cs.numSlots)));
+    int band = 0;
+    for (int n = 0; n < kMaxSlots; ++n)
+    {
+        const bool slotOff = n >= cs.numSlots || cs.slotFreqs[n] <= 0.0f;
+        const bool octMode = allOct || perNoteOct[n];
+        for (int h = 1; h <= kMaxHarmonics; ++h, ++band)
+        {
+            auto& bs = snap.bands[band];
+            const float freq = bandFreq (cs.slotFreqs[n], h, octMode, harmSpread);
+            float targetGain = 0.0f;
+            if (! slotOff && h <= harmMax && freq < nyq)
+                targetGain = cs.slotGainsDb[n]
+                             + (h > 1 ? cs.overtonesDb - cs.rolloffDbOct * std::log2 ((float) h) : 0.0f);
+            bs.freq   = slotOff || freq >= nyq ? 0.0f : freq;
+            bs.gainDb = targetGain;
+            bs.q      = 1.0f;
+            bs.role   = n;
+            bs.active = ! slotOff && std::abs (targetGain) > kGateEpsDb;
+        }
+    }
+    pub.publish (snap);
+}
+
 } // namespace tr

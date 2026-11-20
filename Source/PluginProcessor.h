@@ -49,6 +49,12 @@ public:
     std::atomic<int> uiThemeLight  { -1 };   // -1 = default (dark), else 0/1
     std::atomic<int> uiAccentIndex { -1 };   // -1 = default (0), else kAccents index
 
+    //=== v0.20: the bypassed-plugin display - the editor's timer calls this;
+    //=== an unchanged seqlock sequence means the audio path is idle (the host
+    //=== bypassed the plugin) and the parameter-only predicted layout is
+    //=== published so the spectrum still tracks the knobs ===
+    void publishPredictedSnapshotIfIdle();
+
     //=== shared GUI state (thread-safe, see Parameters.h) ===
     tr::SpectrumFifo&      getSpectrumFifo()       { return spectrumFifo; }
     tr::SpectrumFifo&      getInputFifo()          { return inputFifo; }    // raw input mono downmix
@@ -61,6 +67,11 @@ public:
 
 private:
     void removeHeldNote (int note) noexcept;
+    // v0.20: the display-relevant slice of the processBlock snapshot, built
+    // from the current parameters without runtime follow state
+    tr::ControlSnapshot makePredictedSnapshot() const;
+    int lastPubSeq = -1;    // last seqlock sequence seen by the idle check
+    int lastIdleFp = 0;     // fingerprint of the last predicted publish
 
     //=== raw parameter cache (read once per block on the audio thread) ===
     std::atomic<float>* rootParam       = nullptr;

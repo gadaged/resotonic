@@ -55,6 +55,10 @@ public:
 
     void process (juce::AudioBuffer<float>& buffer, const ControlSnapshot& cs, SnapshotPublisher& pub);
 
+    // v0.20: parameter-only snapshot for the GUI (the host bypassed the plugin,
+    // the audio thread is idle - the editor publishes the predicted layout)
+    void publishPredictedSnapshot (const ControlSnapshot& cs, SnapshotPublisher& pub);
+
 private:
     Biquad bands[2][kMaxBands];        // [channel][band], processed in series
     float  bandGainDb[kMaxBands] = {};

@@ -509,5 +509,5 @@ void TonalLookAndFeel::drawSectionPanel (juce::Graphics& g, juce::Rectangle<floa
     // pill) - the title is centred in the rect remaining right of it.
     const auto titleRect = bounds.removeFromTop ((float) sectionTitleHeight)
                                .withTrimmedRight ((float) titleRightInset);
-    drawPixelTextCentred (g, titleRect, title, 2.0f, juce::Colour (pal.muted));
+    drawPixelTextCentred (g, titleRect, title, 1.5f, juce::Colour (pal.muted));   // v0.20: user feedback - section headers a touch smaller
 }

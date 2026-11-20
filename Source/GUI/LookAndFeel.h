@@ -45,7 +45,7 @@ namespace trgui
     // on a dark grey there for the same reason.
     struct AccentDef { const char* name; juce::uint32 onDark; juce::uint32 onLight; };
 
-    inline constexpr int kNumAccents = 12;
+    inline constexpr int kNumAccents = 13;
     inline constexpr AccentDef kAccents[kNumAccents] =
     {
         { "Orange",      0xffe8a33d, 0xffb06e14 },
@@ -60,6 +60,9 @@ namespace trgui
         { "Magenta",     0xffd14ee0, 0xffa635b0 },
         { "Pink",        0xfff08ac0, 0xffc24e8c },
         { "White",       0xffe6e6ee, 0xff4a4a56 },
+        // v0.20: appended (index 12) - the XS blueprint accent, user-voted;
+        // appending keeps the v0.11 name aliases and the legacy int mapping
+        { "Cinnabar",    0xffe0604c, 0xffc0392b },
     };
 
     // v0.11 grew the table 9 -> 12 by insertion only (user feedback: richer
