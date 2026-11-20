@@ -127,8 +127,9 @@ public:
     // const char* title: no String allocation on the editor's paint path.
     // titleRightInset: shrinks the rect the title is centred in from the
     // right (room for a control in the title row, e.g. the AUTO pill).
+    // origin: the painting component - the title snaps to whole device pixels.
     void drawSectionPanel (juce::Graphics& g, juce::Rectangle<float> bounds, const char* title,
-                           int titleRightInset = 0) const;
+                           int titleRightInset = 0, const juce::Component* origin = nullptr) const;
 
     // Built-in 5x7 bitmap font ("pixel letters"). One fillRect per horizontal
     // pixel run; the const char* overloads keep paint() allocation-free.
@@ -165,5 +166,20 @@ namespace trgui
         if (auto* l = dynamic_cast<const TonalLookAndFeel*> (&c.getLookAndFeel()))
             return l->palette();
         return kDarkPalette;
+    }
+
+    // v0.20: snaps a design-space rect to whole device pixels as seen through
+    // the canvas scale transform. Pixel lettering drawn at fractional offsets
+    // anti-aliases into mush (the RESONATOR-vs-SQUASH crisp/blurry captions);
+    // one snapped origin per run keeps the glyph grid on the pixel grid.
+    inline juce::Rectangle<float> pixelSnapRect (const juce::Component& c, juce::Rectangle<float> r)
+    {
+        const auto p0 = r.getPosition();
+        const auto g0 = c.localPointToGlobal (p0);
+        const auto g1 = c.localPointToGlobal (p0 + juce::Point<float> (8, 8));
+        if (g1.x - g0.x <= 0.0f || g1.y - g0.y <= 0.0f)
+            return r;
+        const auto gs = juce::Point<float> (std::floor (g0.x), std::floor (g0.y));
+        return r.withPosition (c.getLocalPoint (nullptr, gs));
     }
 }

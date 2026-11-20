@@ -376,7 +376,7 @@ void TonalLookAndFeel::drawLabel (juce::Graphics& g, juce::Label& label)
     {
         // Bitmap-font label (role headers, PRE-RES caption).
         const auto& text = label.getText();
-        const auto r = label.getLocalBounds().toFloat();
+        const auto r = trgui::pixelSnapRect (label, label.getLocalBounds().toFloat());
         const auto just = label.getJustificationType();
         const float w = pixelTextWidth (text, 1.0f);
         const float x = just.testFlags (juce::Justification::left)  ? r.getX()
@@ -395,7 +395,7 @@ void TonalLookAndFeel::drawLabel (juce::Graphics& g, juce::Label& label)
 void TonalLookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleButton& button,
                                          bool over, bool)
 {
-    const auto r = button.getLocalBounds().toFloat().reduced (1.0f);
+    const auto r = trgui::pixelSnapRect (button, button.getLocalBounds().toFloat().reduced (1.0f));
     const bool on = button.getToggleState();
     const float dim = button.isEnabled() ? 1.0f : 0.4f;
     const auto& props = button.getProperties();
@@ -508,7 +508,8 @@ void TonalLookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleButton& 
 }
 
 void TonalLookAndFeel::drawSectionPanel (juce::Graphics& g, juce::Rectangle<float> bounds,
-                                         const char* title, int titleRightInset) const
+                                         const char* title, int titleRightInset,
+                                         const juce::Component* origin) const
 {
     g.setColour (juce::Colour (pal.panel));
     g.fillRoundedRectangle (bounds, 6.0f);
@@ -517,7 +518,9 @@ void TonalLookAndFeel::drawSectionPanel (juce::Graphics& g, juce::Rectangle<floa
 
     // titleRightInset: room for a control in the title row (OUTPUT's AUTO
     // pill) - the title is centred in the rect remaining right of it.
-    const auto titleRect = bounds.removeFromTop ((float) sectionTitleHeight)
-                               .withTrimmedRight ((float) titleRightInset);
+    auto titleRect = bounds.removeFromTop ((float) sectionTitleHeight)
+                         .withTrimmedRight ((float) titleRightInset);
+    if (origin != nullptr)
+        titleRect = trgui::pixelSnapRect (*origin, titleRect);   // v0.20: crisp titles
     drawPixelTextCentred (g, titleRect, title, 1.75f, juce::Colour (pal.muted));  // v0.20: user feedback - headers between the old 2.0 and 1.5
 }

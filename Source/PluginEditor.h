@@ -44,7 +44,8 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        TonalLookAndFeel::drawPixelTextCentred (g, getLocalBounds().toFloat(),
+        const auto r = trgui::pixelSnapRect (*this, getLocalBounds().toFloat());
+        TonalLookAndFeel::drawPixelTextCentred (g, r,
             "RESOTONIC", 3.0f, juce::Colour (trgui::pal (*this).accent));
     }
 
@@ -68,7 +69,7 @@ public:
     void paint (juce::Graphics& g) override
     {
         const auto& pal = trgui::pal (*this);
-        const auto r = getLocalBounds().toFloat();
+        const auto r = trgui::pixelSnapRect (*this, getLocalBounds().toFloat());
         g.setColour (juce::Colour (pal.inset));
         g.fillRoundedRectangle (r, 3.0f);
         g.setColour (juce::Colour (pal.frame));
@@ -199,10 +200,11 @@ public:
         for (int i = 0; i < tr::kMaxNotes; ++i)
         {
             const bool active = pc[i] >= 0 && pc[i] < 12;
-            const auto cell = juce::Rectangle<float> (
+            auto cell = juce::Rectangle<float> (
                 r.getX() + (float) (i % 2) * (r.getWidth() * 0.5f),
                 r.getY() + (float) (i / 2) * (r.getHeight() * 0.5f),
                 r.getWidth() * 0.5f, r.getHeight() * 0.5f);
+            cell = trgui::pixelSnapRect (*this, cell);
             TonalLookAndFeel::drawPixelTextCentred (g, cell,
                 active ? nameText[i] : "-", 2.0f,
                 active ? juce::Colour (tr::kRoleColours[i]) : faint);
@@ -270,15 +272,16 @@ public:
         for (int i = 0; i < rows.size(); ++i)
         {
             const auto& r = rows.getReference (i);
+            const auto snapped = trgui::pixelSnapRect (*this, r.bounds);
             if (i == hoverRow && ! r.header)
             {
                 g.setColour (juce::Colour (palette.frame));
-                g.fillRect (r.bounds);
+                g.fillRect (snapped);
             }
             const auto text = juce::Colour (r.id == currentId && ! r.header ? palette.accent
                                             : r.header ? palette.muted : palette.text);
-            TonalLookAndFeel::drawPixelText (g, r.label, r.bounds.getX() + 7.0f,
-                                             r.bounds.getCentreY() - 7.0f, 2.0f, text);
+            TonalLookAndFeel::drawPixelText (g, r.label, snapped.getX() + 7.0f,
+                                             snapped.getCentreY() - 7.0f, 2.0f, text);
             if (r.header)
             {
                 g.setColour (juce::Colour (palette.frame).withAlpha (0.45f));

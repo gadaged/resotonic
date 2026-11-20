@@ -20,12 +20,12 @@ namespace
             { { 208, 318, 260, 182 }, "NOTES"     },
             { { 476, 318, 192, 182 }, "RESONATOR" },
             { { 676, 318, 274, 182 }, "SQUASH"    },
-            // Row 2 (v0.13: OUTPUT sits right of the SQUASH scope; BITCRUSH
-            // slimmed to fit)
-            { {  10, 508, 220, 124 }, "FILTER"    },
-            { { 240, 508, 400, 124 }, "BITCRUSH"  },
-            { { 650, 508, 160, 124 }, "SQUASH CURVE" },
-            { { 820, 508, 130, 124 }, "OUTPUT"    },
+            // Row 2 (v0.20: FILTER slimmed 220 -> 190 so OUTPUT's title + AUTO
+            // pill breathe; BITCRUSH took the freed width)
+            { {  10, 508, 190, 124 }, "FILTER"    },
+            { { 208, 508, 432, 124 }, "BITCRUSH"  },
+            { { 648, 508, 162, 124 }, "SQUASH CURVE" },
+            { { 818, 508, 132, 124 }, "OUTPUT"    },
         }};
     }
 
@@ -215,7 +215,7 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
         keyBox.addItem (kNoteLetters[i], i + 1);
     keyBox.setTooltip ("Key note letter");
     canvas.addAndMakeVisible (keyBox);
-    keySpellBox.addItem ("-", 1);   // no accidental (a natural key)
+    keySpellBox.addItem (" ", 1);   // no accidental: the combo shows blank
     keySpellBox.addItem ("#", 2);
     keySpellBox.addItem ("b", 3);
     keySpellBox.setTooltip ("Key accidental: none, sharp or flat - with the note letter this IS the key (E + b = Eb); it also sets the chord-note spelling");
@@ -316,6 +316,20 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
     harmSpreadButton.setButtonText ("HS");   // v0.18: stacked under AO in the same grid cell
     harmSpreadButton.getProperties().set ("trLed", 1);
     canvas.addAndMakeVisible (harmSpreadButton);
+    // v0.20: HS owns the octave placement - while it is on, AO cannot engage
+    // (and turning HS on switches AO off)
+    allOctButton.onClick = [this]
+    {
+        if (allOctButton.getToggleState() && harmSpreadButton.getToggleState())
+            if (auto* p = processorRef.apvts.getParameter (tr::ids::allOct))
+                p->setValueNotifyingHost (p->getNormalisableRange().convertTo0to1 (0.0f));
+    };
+    harmSpreadButton.onClick = [this]
+    {
+        if (harmSpreadButton.getToggleState() && allOctButton.getToggleState())
+            if (auto* p = processorRef.apvts.getParameter (tr::ids::allOct))
+                p->setValueNotifyingHost (p->getNormalisableRange().convertTo0to1 (0.0f));
+    };
 
     canvas.addAndMakeVisible (driveKnob);
     driveKnob.attach (processorRef.apvts, tr::ids::drive);
@@ -364,9 +378,9 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
     canvas.addAndMakeVisible (filterPreResLabel);
     // v0.20: the "Off" entry is gone - the filter has its own on switch in the
     // title row. Item ids 2..4 map to the parameter indices 1..3 (LP/HP/BP).
-    filterTypeBox.addItem ("LP", 2);
-    filterTypeBox.addItem ("HP", 3);
-    filterTypeBox.addItem ("BP", 4);
+    filterTypeBox.addItem ("LowPass", 2);
+    filterTypeBox.addItem ("HighPass", 3);
+    filterTypeBox.addItem ("BandPass", 4);
     canvas.addAndMakeVisible (filterTypeBox);
     filterOnButton.getProperties().set ("trLed", 1);
     canvas.addAndMakeVisible (filterOnButton);
@@ -825,7 +839,7 @@ void EditorCanvas::paint (juce::Graphics& g)
         // OUTPUT: the AUTO pill shares the title row - keep the centred
         // title clear of it.
         const int titleInset = std::strcmp (s.title, "OUTPUT") == 0 ? 66 : 0;
-        lnfRef.drawSectionPanel (g, s.bounds.toFloat(), s.title, titleInset);
+        lnfRef.drawSectionPanel (g, s.bounds.toFloat(), s.title, titleInset, this);
     }
 }
 
@@ -871,11 +885,13 @@ void TonalResonatorAudioProcessorEditor::resized()
         auto a = sections[0].bounds.reduced (6).withTrimmedTop (TonalLookAndFeel::sectionTitleHeight);
 
         auto keyRow = a.removeFromTop (18);              a.removeFromTop (1);
-        // v0.20: three-way - key (short names), the spelling override, target
-        keyBox.setBounds (keyRow.removeFromLeft (40));
-        keyRow.removeFromLeft (4);
-        keySpellBox.setBounds (keyRow.removeFromLeft (54));
-        keyRow.removeFromLeft (4);
+        // v0.20: three-way - key letter, the accidental sign, target (the
+        // Target combo stays wide enough for "Chromatic"; JUCE reserves ~30 px
+        // of every combo for the arrow, hence the generous widths)
+        keyBox.setBounds (keyRow.removeFromLeft (42));
+        keyRow.removeFromLeft (2);
+        keySpellBox.setBounds (keyRow.removeFromLeft (40));
+        keyRow.removeFromLeft (2);
         targetBox.setBounds (keyRow);
 
         auto chordRow = a.removeFromTop (18);            a.removeFromTop (1);

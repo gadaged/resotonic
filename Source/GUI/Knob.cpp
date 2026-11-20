@@ -63,7 +63,8 @@ void Knob::setPixelKnob (bool pixel)
 
 void Knob::paint (juce::Graphics& g)
 {
-    const auto captionRect = getLocalBounds().toFloat().removeFromBottom ((float) captionRowHeight);
+    auto captionRect = getLocalBounds().toFloat().removeFromBottom ((float) captionRowHeight);
+    captionRect = trgui::pixelSnapRect (*this, captionRect);   // v0.20: crisp at fractional scales
     const auto& pal = trgui::pal (*this);
     const auto colour = juce::Colour (isEnabled() ? pal.muted : pal.faint);
     TonalLookAndFeel::drawPixelTextCentred (g, captionRect, captionText, 1.0f, colour);
