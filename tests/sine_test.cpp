@@ -648,10 +648,10 @@ int main()
         proc.prepareToPlay (kFs, kBlock);
 
         // contract: parameters only ever append at the end - v0.9 target,
-        // v0.12 residual, v0.18 harmSpread/autoGain, v0.20 keyAccidental; all
-        // earlier ids keep their indices
-        report ("parameter count == 52 (v0.20)",
-                proc.getParameters().size() == 52,
+        // v0.12 residual, v0.18 harmSpread/autoGain, v0.20 keyAccidental+filterOn;
+        // all earlier ids keep their indices
+        report ("parameter count == 53 (v0.20)",
+                proc.getParameters().size() == 53,
                 "count=" + std::to_string (proc.getParameters().size()));
         report ("ids: invert + diatonic gone, target present",
                 proc.apvts.getParameter ("invert") == nullptr

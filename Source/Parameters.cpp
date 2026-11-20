@@ -189,6 +189,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         ParameterID { ids::keyAccidental, 1 }, "Key Spelling",
         StringArray { "Auto", "Sharps", "Flats" }, 0));
 
+    // v0.20, appended last: the filter's own on switch (the "Off" combo entry
+    // is gone from the UI; false = the filter bypassed, as "Off" did)
+    layout.add (std::make_unique<AudioParameterBool> (
+        ParameterID { ids::filterOn, 1 }, "Filter On", false));
+
     return layout;
 }
 

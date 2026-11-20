@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
@@ -201,10 +201,10 @@ public:
             const bool active = pc[i] >= 0 && pc[i] < 12;
             const auto cell = juce::Rectangle<float> (
                 r.getX() + (float) (i % 2) * (r.getWidth() * 0.5f),
-                r.getY() + (float) (i / 2) * 9.0f,
-                r.getWidth() * 0.5f, 9.0f);
+                r.getY() + (float) (i / 2) * (r.getHeight() * 0.5f),
+                r.getWidth() * 0.5f, r.getHeight() * 0.5f);
             TonalLookAndFeel::drawPixelTextCentred (g, cell,
-                active ? nameText[i] : "-", 1.0f,
+                active ? nameText[i] : "-", 2.0f,
                 active ? juce::Colour (tr::kRoleColours[i]) : faint);
         }
     }
@@ -278,7 +278,7 @@ public:
             const auto text = juce::Colour (r.id == currentId && ! r.header ? palette.accent
                                             : r.header ? palette.muted : palette.text);
             TonalLookAndFeel::drawPixelText (g, r.label, r.bounds.getX() + 7.0f,
-                                             r.bounds.getCentreY() - 3.5f, 1.0f, text);
+                                             r.bounds.getCentreY() - 7.0f, 2.0f, text);
             if (r.header)
             {
                 g.setColour (juce::Colour (palette.frame).withAlpha (0.45f));
@@ -332,13 +332,13 @@ private:
 
     void buildLayout (const Families& fams)
     {
-        constexpr float rowH = 22.0f, headerH = 26.0f, famGap = 8.0f, pad = 8.0f, colGap = 12.0f;
+        constexpr float rowH = 28.0f, headerH = 34.0f, famGap = 8.0f, pad = 8.0f, colGap = 12.0f;
         float maxText = 40.0f;
         for (const auto& f : fams)
         {
-            maxText = juce::jmax (maxText, TonalLookAndFeel::pixelTextWidth (f.name, 1.0f));
+            maxText = juce::jmax (maxText, TonalLookAndFeel::pixelTextWidth (f.name, 2.0f));
             for (const auto& it : f.items)
-                maxText = juce::jmax (maxText, TonalLookAndFeel::pixelTextWidth (it.name, 1.0f));
+                maxText = juce::jmax (maxText, TonalLookAndFeel::pixelTextWidth (it.name, 2.0f));
         }
         const float colW = maxText + 26.0f;
 
@@ -401,6 +401,16 @@ public:
     // v0.20: the editor builds the family data for the custom preset panel -
     // each family stays whole inside one column (no orphaned headers)
     std::function<void (PresetMenuPanel::Families&)> fillMenu;
+
+    void resized() override
+    {
+        juce::ComboBox::resized();
+        // v0.20: the stock combo text label hugs the left border - give it air
+        // (the label is a private child; shift whatever Label the base created)
+        for (auto* c : getChildren())
+            if (auto* l = dynamic_cast<juce::Label*> (c))
+                l->setBounds (l->getBounds().translated (6, 0));
+    }
 
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& wheel) override
     {
@@ -466,6 +476,9 @@ private:
     void updateScaleEnableState (bool force = false);
     void updateNotesEnableState (bool force = false);
     void syncPresetSelection();
+    // v0.20: the key NOTE/SIGN pair <-> chromatic root parameter
+    void syncKeyFromUi();
+    void syncKeyUI();
     void fillComboFromParameter (juce::ComboBox& box, const char* paramID);
     void setTooltips();
 
@@ -543,6 +556,7 @@ private:
     Knob releaseKnob { "RELEASE", Knob::Size::M };
     Knob biasKnob    { "BIAS",    Knob::Size::M };
     LedPill squashOnButton;   // LED toggle in the section title
+    LedPill filterOnButton;   // v0.20: the FILTER on switch (the "Off" combo entry is gone)
     GraphicalEnvBar envBar;
 
     // OUTPUT
@@ -572,14 +586,14 @@ private:
     // Attachments must come after the controls they bind. Knob parameters are
     // bound by Knob::attach() itself; only combos and bare buttons are here.
     // The chord source and chord template combos are filled/written manually
-    // (see applyChordSourceSelection / applyChordSelection).
+    // (see applyChordSourceSelection / applyChordSelection); the key NOTE/SIGN
+    // pair too (v0.20 - the pair maps onto the chromatic root parameter).
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment>
-        rootAttachment, targetAttachment, scaleAttachment,
-        syncAttachment, rateAttachment, filterTypeAttachment,
-        keySpellAttachment;   // v0.20: key/chord spelling override
+        targetAttachment, scaleAttachment,
+        syncAttachment, rateAttachment, filterTypeAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>
         allOctAttachment, harmSpreadAttachment, squashOnAttachment, crushOnAttachment,
-        crushPosAttachment, autoGainAttachment;
+        crushPosAttachment, autoGainAttachment, filterOnAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>
         allOctNoteAttachments[4];
 

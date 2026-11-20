@@ -240,6 +240,7 @@ namespace ids
     constexpr const char* harmSpread = "harmSpread";  // v0.18: every harmonic into its own octave band
     constexpr const char* autoGain   = "autoGain";    // v0.18: match wet loudness to the dry input
     constexpr const char* keyAccidental = "keyAccidental"; // v0.20: key/chord spelling override (0 auto, 1 sharps, 2 flats)
+    constexpr const char* filterOn   = "filterOn";     // v0.20: the filter has its own on switch
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();

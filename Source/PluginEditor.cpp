@@ -1,4 +1,4 @@
-#include "PluginEditor.h"
+﻿#include "PluginEditor.h"
 
 #include <array>
 #include <cmath>
@@ -206,15 +206,22 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
     canvas.addAndMakeVisible (spectrumView);
     canvas.addAndMakeVisible (meter);
 
-    keyBox.addItemList (juce::StringArray (tr::kNoteNames, 12), 1);
+    // v0.20 (user model): the key is a NOTE LETTER (C D E F G A B) plus an
+    // accidental sign (none / # / b) - the pair IS the key (E + b = Eb). The
+    // pair maps onto the chromatic root parameter; the sign also drives the
+    // note spelling (see updateNotesEnableState).
+    constexpr const char* kNoteLetters[7] = { "C", "D", "E", "F", "G", "A", "B" };
+    for (int i = 0; i < 7; ++i)
+        keyBox.addItem (kNoteLetters[i], i + 1);
+    keyBox.setTooltip ("Key note letter");
     canvas.addAndMakeVisible (keyBox);
-    // v0.20: the key/chord accidental spelling - Auto keeps the conventional
-    // per-key choice, Sharps/Flats force it (an explicit Eb major etc.)
-    keySpellBox.addItem ("Auto", 1);
-    keySpellBox.addItem ("Sharps", 2);
-    keySpellBox.addItem ("Flats", 3);
-    keySpellBox.setTooltip ("Key spelling: Auto = conventional accidentals per key; Sharps/Flats force every note sharp or flat");
+    keySpellBox.addItem ("-", 1);   // no accidental (a natural key)
+    keySpellBox.addItem ("#", 2);
+    keySpellBox.addItem ("b", 3);
+    keySpellBox.setTooltip ("Key accidental: none, sharp or flat - with the note letter this IS the key (E + b = Eb); it also sets the chord-note spelling");
     canvas.addAndMakeVisible (keySpellBox);
+    keyBox.onChange = [this] { syncKeyFromUi(); };
+    keySpellBox.onChange = [this] { syncKeyFromUi(); };
     fillComboFromParameter (targetBox, tr::ids::target);
     canvas.addAndMakeVisible (targetBox);
     for (const auto& s : tr::kScales)
@@ -355,8 +362,14 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
     filterPreResLabel.getProperties().set ("trPixelCaption", 1);
     filterPreResLabel.getProperties().set ("trFaintText", 1);
     canvas.addAndMakeVisible (filterPreResLabel);
-    fillComboFromParameter (filterTypeBox, tr::ids::filterType);
+    // v0.20: the "Off" entry is gone - the filter has its own on switch in the
+    // title row. Item ids 2..4 map to the parameter indices 1..3 (LP/HP/BP).
+    filterTypeBox.addItem ("LP", 2);
+    filterTypeBox.addItem ("HP", 3);
+    filterTypeBox.addItem ("BP", 4);
     canvas.addAndMakeVisible (filterTypeBox);
+    filterOnButton.getProperties().set ("trLed", 1);
+    canvas.addAndMakeVisible (filterOnButton);
 
     canvas.addAndMakeVisible (filterFreqKnob);
     filterFreqKnob.attach (processorRef.apvts, tr::ids::filterFreq);
@@ -392,13 +405,14 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
     // (SliderAttachment on the wrapped slider); only combos and bare buttons
     // need external attachments here. followBox and chordBox are written
     // manually - see applyChordSourceSelection / applyChordSelection.
-    rootAttachment       = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (processorRef.apvts, tr::ids::root,       keyBox);
-    keySpellAttachment   = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (processorRef.apvts, tr::ids::keyAccidental, keySpellBox);
+    // v0.20: the key NOTE/SIGN combos are manual (the pair maps onto the
+    // chromatic root parameter, see syncKeyFromUi / syncKeyUI).
     targetAttachment     = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (processorRef.apvts, tr::ids::target,     targetBox);
     scaleAttachment      = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (processorRef.apvts, tr::ids::scale,      scaleBox);
     syncAttachment       = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (processorRef.apvts, tr::ids::sync,       syncBox);
     rateAttachment       = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (processorRef.apvts, tr::ids::rate,       rateBox);
     filterTypeAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (processorRef.apvts, tr::ids::filterType, filterTypeBox);
+    filterOnAttachment   = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>   (processorRef.apvts, tr::ids::filterOn,   filterOnButton);
     allOctAttachment     = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>   (processorRef.apvts, tr::ids::allOct,     allOctButton);
     harmSpreadAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>   (processorRef.apvts, tr::ids::harmSpread, harmSpreadButton);
     autoGainAttachment   = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>   (processorRef.apvts, tr::ids::autoGain,   autoGainButton);
@@ -491,6 +505,50 @@ int TonalResonatorAudioProcessorEditor::resolveAccentFromState() const
 {
     const int idx = processorRef.uiAccentIndex.load (std::memory_order_relaxed);
     return idx >= 0 ? idx : 0;   // -1 = never persisted, palette default
+}
+
+//==============================================================================
+// v0.20: the key NOTE/SIGN pair <-> chromatic root parameter. The pair IS the
+// key (E + b = Eb); the sign also drives the chord-note spelling.
+void TonalResonatorAudioProcessorEditor::syncKeyFromUi()
+{
+    static constexpr int letterPc[7] = { 0, 2, 4, 5, 7, 9, 11 };
+    const int letter = juce::jlimit (1, 7, keyBox.getSelectedId()) - 1;
+    const int sign   = juce::jlimit (1, 3, keySpellBox.getSelectedId()) - 1;   // 0 none, 1 #, 2 b
+    const int pc = (letterPc[letter] + (sign == 1 ? 1 : sign == 2 ? -1 : 0) + 12) % 12;
+    if (auto* p = processorRef.apvts.getParameter (tr::ids::root))
+        p->setValueNotifyingHost (p->getNormalisableRange().convertTo0to1 ((float) pc));
+    if (auto* p = processorRef.apvts.getParameter (tr::ids::keyAccidental))
+        p->setValueNotifyingHost (p->getNormalisableRange().convertTo0to1 ((float) sign));
+}
+
+void TonalResonatorAudioProcessorEditor::syncKeyUI()
+{
+    // the parameter state -> the NOTE/SIGN combos (preset loads, host changes)
+    static constexpr int letterPc[7] = { 0, 2, 4, 5, 7, 9, 11 };
+    const int pc  = juce::jlimit (0, 11, juce::roundToInt (
+        processorRef.apvts.getRawParameterValue (tr::ids::root)->load (std::memory_order_relaxed)));
+    int sign = juce::jlimit (0, 2, juce::roundToInt (
+        processorRef.apvts.getRawParameterValue (tr::ids::keyAccidental)->load (std::memory_order_relaxed)));
+    const bool black = pc == 1 || pc == 3 || pc == 6 || pc == 8 || pc == 10;
+    if (! black)
+        sign = 0;                                   // a natural key carries no sign
+    int letter = -1;
+    const int want = black ? (sign == 2 ? (pc + 1) % 12 : pc - 1) : pc;
+    for (int i = 0; i < 7; ++i)
+        if (letterPc[i] == want) { letter = i; break; }
+    if (letter < 0) { letter = 0; sign = 1; }       // defensive fallback
+
+    if (auto* p = processorRef.apvts.getParameter (tr::ids::keyAccidental))
+    {
+        const int cur = juce::jlimit (0, 2, juce::roundToInt (p->getValue() * 2.0f));
+        if (cur != sign)
+            p->setValueNotifyingHost (p->getNormalisableRange().convertTo0to1 ((float) sign));
+    }
+    if (keyBox.getSelectedId() != letter + 1)
+        keyBox.setSelectedId (letter + 1, juce::dontSendNotification);
+    if (keySpellBox.getSelectedId() != sign + 1)
+        keySpellBox.setSelectedId (sign + 1, juce::dontSendNotification);
 }
 
 //==============================================================================
@@ -754,6 +812,7 @@ void TonalResonatorAudioProcessorEditor::timerCallback()
     syncChordSource();
     syncChordTemplate();
     syncPresetSelection();
+    syncKeyUI();
 }
 
 //==============================================================================
@@ -765,7 +824,7 @@ void EditorCanvas::paint (juce::Graphics& g)
     {
         // OUTPUT: the AUTO pill shares the title row - keep the centred
         // title clear of it.
-        const int titleInset = std::strcmp (s.title, "OUTPUT") == 0 ? 56 : 0;
+        const int titleInset = std::strcmp (s.title, "OUTPUT") == 0 ? 66 : 0;
         lnfRef.drawSectionPanel (g, s.bounds.toFloat(), s.title, titleInset);
     }
 }
@@ -815,7 +874,7 @@ void TonalResonatorAudioProcessorEditor::resized()
         // v0.20: three-way - key (short names), the spelling override, target
         keyBox.setBounds (keyRow.removeFromLeft (40));
         keyRow.removeFromLeft (4);
-        keySpellBox.setBounds (keyRow.removeFromLeft (44));
+        keySpellBox.setBounds (keyRow.removeFromLeft (54));
         keyRow.removeFromLeft (4);
         targetBox.setBounds (keyRow);
 
@@ -950,7 +1009,7 @@ void TonalResonatorAudioProcessorEditor::resized()
         auto knobRow = a.removeFromTop (74);
         a.removeFromTop (2);
         // LED switch: PRE caption + pill + POST caption (17 + 4 + 34 + 4 + 23).
-        crushPosButton.setBounds (a.removeFromTop (20).withSizeKeepingCentre (82, 14));
+        crushPosButton.setBounds (a.removeFromTop (20).withSizeKeepingCentre (88, 14));   // v0.20: POST clipped at 82 (read as POS?)
 
         crushBitsKnob.setBounds (knobRow.removeFromLeft (knobRow.getWidth() / 3));
         crushRateKnob.setBounds (knobRow.removeFromLeft (knobRow.getWidth() / 3));
@@ -963,5 +1022,6 @@ void TonalResonatorAudioProcessorEditor::resized()
     // Header LED toggles, right-aligned inside the section title rows.
     squashOnButton.setBounds ({ sections[3].bounds.getRight() - 38, sections[3].bounds.getY() + 1, 34, 14 });
     crushOnButton.setBounds  ({ sections[5].bounds.getRight() - 38, sections[5].bounds.getY() + 1, 34, 14 });
-    autoGainButton.setBounds ({ sections[7].bounds.getRight() - 54, sections[7].bounds.getY() + 1, 52, 14 });
+    filterOnButton.setBounds ({ sections[4].bounds.getRight() - 38, sections[4].bounds.getY() + 1, 34, 14 });
+    autoGainButton.setBounds ({ sections[7].bounds.getRight() - 66, sections[7].bounds.getY() + 1, 64, 14 });   // v0.20: caption zone = width - 34, AUTO needs 23
 }

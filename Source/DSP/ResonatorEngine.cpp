@@ -343,6 +343,12 @@ void ResonatorEngine::publishPredictedSnapshot (const ControlSnapshot& cs, Snaps
     {
         const bool slotOff = n >= cs.numSlots || cs.slotFreqs[n] <= 0.0f;
         const bool octMode = allOct || perNoteOct[n];
+        // the Q the coefficients would use (the same formula as the coefficient
+        // update) - a guessed flat q = 1.0 rendered the predicted bands as
+        // wide low hills instead of the real narrow peaks
+        const float st = cs.widthSt * cs.slotWidthMults[n];
+        const float slotQ = juce::jlimit (1.5f, 40.0f,
+            1.0f / (std::pow (2.0f, st / 24.0f) - std::pow (2.0f, -st / 24.0f)));
         for (int h = 1; h <= kMaxHarmonics; ++h, ++band)
         {
             auto& bs = snap.bands[band];
@@ -353,7 +359,7 @@ void ResonatorEngine::publishPredictedSnapshot (const ControlSnapshot& cs, Snaps
                              + (h > 1 ? cs.overtonesDb - cs.rolloffDbOct * std::log2 ((float) h) : 0.0f);
             bs.freq   = slotOff || freq >= nyq ? 0.0f : freq;
             bs.gainDb = targetGain;
-            bs.q      = 1.0f;
+            bs.q      = slotQ;
             bs.role   = n;
             bs.active = ! slotOff && std::abs (targetGain) > kGateEpsDb;
         }

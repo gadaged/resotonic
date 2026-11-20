@@ -1,4 +1,4 @@
-#include "PluginProcessor.h"
+﻿#include "PluginProcessor.h"
 #include "GUI/LookAndFeel.h"     // trgui accent tables for the state theme merge (header-only, offline builds lack PluginEditor.h)
 #if ! defined (TR_OFFLINE_TEST)
  #include "PluginEditor.h"        // offline tests (TR_OFFLINE_TEST) build without the GUI
@@ -108,6 +108,7 @@ TonalResonatorAudioProcessor::TonalResonatorAudioProcessor()
     crushMixParam   = apvts.getRawParameterValue (tr::ids::crushMix);
     crushPosParam   = apvts.getRawParameterValue (tr::ids::crushPos);
     filterTypeParam = apvts.getRawParameterValue (tr::ids::filterType);
+    filterOnParam   = apvts.getRawParameterValue (tr::ids::filterOn);
     filterFreqParam = apvts.getRawParameterValue (tr::ids::filterFreq);
     filterQParam    = apvts.getRawParameterValue (tr::ids::filterQ);
     allOctParam     = apvts.getRawParameterValue (tr::ids::allOct);
@@ -530,7 +531,10 @@ void TonalResonatorAudioProcessor::processBlock (juce::AudioBuffer<float>& buffe
         bitcrush.process (buffer);
         pushScopeTap (crushFrame.crushed, buffer, numChannels, numSamples);   // scope: after crushPre
     }
-    toneFilter.process (buffer);
+    // v0.20: the filter has its own on switch (the "Off" combo entry is gone);
+    // filterOn defaults to false, so a fresh instance still passes audio through
+    if (filterOnParam != nullptr && filterOnParam->load() >= 0.5f)
+        toneFilter.process (buffer);
 
     engine.process (buffer, cs, snapshotPub);
 
@@ -760,8 +764,14 @@ void TonalResonatorAudioProcessor::publishPredictedSnapshotIfIdle()
     if (seq != lastPubSeq)
     {
         lastPubSeq = seq;
+        idleTickGate = 0;
         return;
     }
+    // throttle: ~10 Hz is plenty for a knob-tracking display - rebuilding the
+    // spectrum curves on every 30 Hz tick while idle ate the FPS
+    if (++idleTickGate < 3)
+        return;
+    idleTickGate = 0;
     const auto cs = makePredictedSnapshot();
     int fp = 17;
     auto mix = [&fp] (float v)

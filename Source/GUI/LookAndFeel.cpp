@@ -1,4 +1,4 @@
-#include "LookAndFeel.h"
+﻿#include "LookAndFeel.h"
 
 #include "LedPill.h"
 
@@ -81,9 +81,11 @@ namespace
         return kPixelGlyphs[0];   // unknown characters render as blank space
     }
 
-    // One glyph as filled squares, one fillRect per horizontal pixel run;
+    // One glyph as pixel-run rectangles appended to a SHARED path: the whole
+    // text run fills as a single shape, so at fractional canvas scales the
+    // adjacent cells can never split into dotted squares with seams between.
     // x is the glyph's left edge.
-    void drawPixelGlyph (juce::Graphics& g, juce::juce_wchar ch, float x, float y, float pixelSize)
+    void addPixelGlyph (juce::Path& path, juce::juce_wchar ch, float x, float y, float pixelSize)
     {
         const auto* rows = glyphForChar (ch);
         for (int row = 0; row < 7; ++row)
@@ -96,8 +98,9 @@ namespace
                     int runEnd = col;
                     while (runEnd < 5 && ((rows[row] >> (4 - runEnd)) & 1) != 0)
                         ++runEnd;
-                    g.fillRect (x + (float) col * pixelSize, y + (float) row * pixelSize,
-                                (float) (runEnd - col) * pixelSize, pixelSize);
+                    path.addRectangle (juce::Rectangle<float> (
+                        x + (float) col * pixelSize, y + (float) row * pixelSize,
+                        (float) (runEnd - col) * pixelSize, pixelSize));
                     col = runEnd;
                 }
                 else
@@ -282,23 +285,30 @@ void TonalLookAndFeel::drawPixelText (juce::Graphics& g, const char* text, float
 {
     g.setColour (colour);
     float glyphX = x;
+    juce::Path p;
     for (int i = 0; text[i] != '\0'; ++i)
     {
-        drawPixelGlyph (g, (juce::juce_wchar) (unsigned char) text[i], glyphX, y, pixelSize);
+        addPixelGlyph (p, (juce::juce_wchar) (unsigned char) text[i], glyphX, y, pixelSize);
         glyphX += 6.0f * pixelSize;
     }
+    g.fillPath (p);
 }
 
 void TonalLookAndFeel::drawPixelText (juce::Graphics& g, const juce::String& text, float x, float y,
                                       float pixelSize, juce::Colour colour)
 {
+    // The whole run fills as a single path: at fractional canvas scales the
+    // per-cell fillRects would split into dotted squares with seams between,
+    // while one merged shape only softens its outline.
     g.setColour (colour);
     float glyphX = x;
+    juce::Path p;
     for (int i = 0; i < text.length(); ++i)
     {
-        drawPixelGlyph (g, text[i], glyphX, y, pixelSize);
+        addPixelGlyph (p, text[i], glyphX, y, pixelSize);
         glyphX += 6.0f * pixelSize;
     }
+    g.fillPath (p);
 }
 
 void TonalLookAndFeel::drawPixelTextCentred (juce::Graphics& g, juce::Rectangle<float> rect,
@@ -509,5 +519,5 @@ void TonalLookAndFeel::drawSectionPanel (juce::Graphics& g, juce::Rectangle<floa
     // pill) - the title is centred in the rect remaining right of it.
     const auto titleRect = bounds.removeFromTop ((float) sectionTitleHeight)
                                .withTrimmedRight ((float) titleRightInset);
-    drawPixelTextCentred (g, titleRect, title, 1.5f, juce::Colour (pal.muted));   // v0.20: user feedback - section headers a touch smaller
+    drawPixelTextCentred (g, titleRect, title, 1.75f, juce::Colour (pal.muted));  // v0.20: user feedback - headers between the old 2.0 and 1.5
 }

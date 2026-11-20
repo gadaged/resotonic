@@ -72,6 +72,7 @@ private:
     tr::ControlSnapshot makePredictedSnapshot() const;
     int lastPubSeq = -1;    // last seqlock sequence seen by the idle check
     int lastIdleFp = 0;     // fingerprint of the last predicted publish
+    int idleTickGate = 0;   // publishes at most every 3rd idle tick (~10 Hz)
 
     //=== raw parameter cache (read once per block on the audio thread) ===
     std::atomic<float>* rootParam       = nullptr;
@@ -114,6 +115,7 @@ private:
     std::atomic<float>* crushMixParam   = nullptr;
     std::atomic<float>* crushPosParam   = nullptr;
     std::atomic<float>* filterTypeParam = nullptr;
+    std::atomic<float>* filterOnParam   = nullptr;
     std::atomic<float>* filterFreqParam = nullptr;
     std::atomic<float>* filterQParam    = nullptr;
     std::atomic<float>* allOctParam     = nullptr;
