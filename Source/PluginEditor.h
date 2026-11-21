@@ -419,7 +419,7 @@ public:
         for (auto* c : getChildren())
             if (auto* l = dynamic_cast<juce::Label*> (c))
             {
-                l->setBounds (getLocalBounds().reduced (6, 2).removeFromRight (getWidth() - 36));
+                l->setBounds (getLocalBounds().reduced (2, 2).removeFromRight (getWidth() - 32));
                 l->setText (getText(), juce::dontSendNotification);
             }
     }
@@ -576,7 +576,6 @@ private:
     LedPill autoGainButton;   // v0.18: match wet loudness to the dry input
 
     // Row 2: FILTER / BITCRUSH / SQUASH scope
-    juce::Label filterPreResLabel;   // "PRE-RES" pixel caption: the filter feeds the resonator
     juce::ComboBox filterTypeBox;
     Knob filterFreqKnob { "FREQ", Knob::Size::M };
     Knob filterQKnob    { "RES",  Knob::Size::M };

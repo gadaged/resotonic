@@ -79,7 +79,7 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
 
     canvas.addAndMakeVisible (titleLabel);   // bitmap-font "RESOTONIC", paints itself
 
-    subtitleLabel.setText ("turns any noise into notes in your key", juce::dontSendNotification);
+    subtitleLabel.setText ("turns any sound into notes in your key", juce::dontSendNotification);
     subtitleLabel.setFont (juce::Font (juce::FontOptions (13.0f)));
     subtitleLabel.setJustificationType (juce::Justification::centredLeft);
     canvas.addAndMakeVisible (subtitleLabel);
@@ -372,11 +372,6 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
     canvas.addAndMakeVisible (autoGainButton);
 
     // Row 2: FILTER
-    filterPreResLabel.setText ("PRE-RES", juce::dontSendNotification);
-    filterPreResLabel.setJustificationType (juce::Justification::centredRight);
-    filterPreResLabel.getProperties().set ("trPixelCaption", 1);
-    filterPreResLabel.getProperties().set ("trFaintText", 1);
-    canvas.addAndMakeVisible (filterPreResLabel);
     // v0.20: the "Off" entry is gone - the filter has its own on switch in the
     // title row. Item ids 2..4 map to the parameter indices 1..3 (LP/HP/BP).
     filterTypeBox.addItem ("LowPass", 2);
@@ -802,8 +797,7 @@ void TonalResonatorAudioProcessorEditor::setTooltips()
     mixKnob.setTooltip ("Mix: wet/dry blend");
     outputKnob.setTooltip ("Output: final level trim");
 
-    filterPreResLabel.setTooltip ("shapes the signal feeding the resonator");
-    filterTypeBox.setTooltip ("Filter type: Off / LP / HP / BP");
+    filterTypeBox.setTooltip ("Filter type: LowPass / HighPass / BandPass. The filter always shapes the signal BEFORE the resonator (pre-resonator)");
     filterFreqKnob.setTooltip ("Filter cutoff frequency");
     filterQKnob.setTooltip ("Filter resonance (Q)");
 
@@ -876,9 +870,9 @@ void TonalResonatorAudioProcessorEditor::resized()
 
     titleLabel.setBounds (10, 7, 170, 26);
     subtitleLabel.setBounds (188, 4, 500, 32);
-    presetPrevButton.setBounds (700, 15, 22, 14);   // vertically centred with the box
+    presetPrevButton.setBounds (696, 14, 22, 16);   // v0.20: a touch taller, a touch further from the box
     presetBox.setBounds (724, 8, 138, 28);
-    presetNextButton.setBounds (864, 15, 22, 14);
+    presetNextButton.setBounds (868, 14, 22, 16);
     themeToggle.setBounds (892, 14, 38, 16);
     accentSwatch.setBounds (934, 14, 16, 16);
 
@@ -1011,13 +1005,13 @@ void TonalResonatorAudioProcessorEditor::resized()
         outputKnob.setBounds ({ a.getX() + cellW, a.getY(), cellW, a.getHeight() });
     }
 
-    // FILTER (row 2): the "PRE-RES" pixel caption sits right of the type combo,
-    // directly under the section title.
+    // FILTER (row 2): the type combo spans the full width under the title
+    // (v0.20: the "PRE-RES" caption is gone - the position is explained in the
+    // filter tooltip).
     {
         auto a = sections[4].bounds.reduced (6).withTrimmedTop (TonalLookAndFeel::sectionTitleHeight);
         auto comboRow = a.removeFromTop (20);
-        filterTypeBox.setBounds (comboRow.removeFromLeft (comboRow.getWidth() - 64));
-        filterPreResLabel.setBounds (comboRow);
+        filterTypeBox.setBounds (comboRow);
         a.removeFromTop (2);
         filterFreqKnob.setBounds (a.removeFromLeft (a.getWidth() / 2));
         filterQKnob.setBounds (a);

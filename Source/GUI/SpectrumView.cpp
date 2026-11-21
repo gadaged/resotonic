@@ -556,7 +556,7 @@ void SpectrumView::mouseMove (const juce::MouseEvent& e)
     // = what the plot actually shows (the old single tooltip described all of
     // it at once, which was wrong for both audiences)
     if (hovered >= 0)
-        setTooltip ("drag: gain | Shift+drag: fine detune | wheel: width | right-click: host automation menu");
+        setTooltip ("drag: gain | Shift+drag: fine detune | wheel: width");
     else
         setTooltip ("orange curves: resonance bands; grey trace: input; shaded area: removed by RESID");
 }

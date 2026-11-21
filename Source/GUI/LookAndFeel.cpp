@@ -569,7 +569,7 @@ void TonalLookAndFeel::drawSectionPanel (juce::Graphics& g, juce::Rectangle<floa
     const auto titleRect = bounds.removeFromTop ((float) sectionTitleHeight)
                                .withTrimmedRight ((float) titleRightInset);
     if (origin != nullptr)
-        drawPixelTextCentred (g, *origin, titleRect, title, 2.0f, juce::Colour (pal.muted));
+        drawPixelTextCentred (g, *origin, titleRect, title, 1.75f, juce::Colour (pal.muted));
     else
-        drawPixelTextCentred (g, titleRect, title, 2.0f, juce::Colour (pal.muted));
+        drawPixelTextCentred (g, titleRect, title, 1.75f, juce::Colour (pal.muted));
 }
