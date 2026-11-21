@@ -565,9 +565,11 @@ void TonalLookAndFeel::drawSectionPanel (juce::Graphics& g, juce::Rectangle<floa
     // titleRightInset: room for a control in the title row (OUTPUT's AUTO
     // pill) - the title is centred in the rect remaining right of it.
     // v0.20: the pixel title renders through the cached-image path (crisp at
-    // any canvas scale).
+    // any canvas scale), nudged 1 design px down - at 1.75 px cells the glyph
+    // grid reads a touch high inside the 16 px title row.
     const auto titleRect = bounds.removeFromTop ((float) sectionTitleHeight)
-                               .withTrimmedRight ((float) titleRightInset);
+                               .withTrimmedRight ((float) titleRightInset)
+                               .translated (0.0f, 1.0f);
     if (origin != nullptr)
         drawPixelTextCentred (g, *origin, titleRect, title, 1.75f, juce::Colour (pal.muted));
     else

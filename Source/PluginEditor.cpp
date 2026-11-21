@@ -108,19 +108,17 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
                                  juce::dontSendNotification);
     }
 
-    // v0.20: the popup is the custom PresetMenuPanel with VECTOR text - the
-    // editor only builds the family data (each family stays whole in one
-    // column, see the panel)
-    presetBox.fillMenu = [this] (PresetMenuPanel::Families& families)
+    // v0.20: the popup is the STOCK juce::PopupMenu (vector font, themed) with
+    // 3 columns forced - the family sizes make the natural column breaks land
+    // exactly between families (15/15/17 rows)
+    presetBox.fillMenu = [this] (juce::PopupMenu& menu)
     {
         const auto names = processorRef.getPresetManager().getPresetNames();
         auto addFamily = [&] (const char* heading, int from, int to)   // [from, to)
         {
-            PresetMenuPanel::Family f;
-            f.name = heading;
+            menu.addSectionHeader (heading);
             for (int i = from; i < to; ++i)
-                f.items.add ({ i + 1, names[i] });
-            families.add (f);
+                menu.addItem (i + 1, names[i], true, i == lastSyncedPreset);
         };
         addFamily ("DEFAULT",    0,  1);
         addFamily ("BODIES",     1,  7);
@@ -998,14 +996,15 @@ void TonalResonatorAudioProcessorEditor::resized()
     }
 
     // OUTPUT (row 2, v0.13): moved down right of the SQUASH scope - MIX and
-    // OUTPUT side by side, the level meter on the right
+    // OUTPUT side by side with an even gap, the level meter on the right
     {
         auto a = sections[7].bounds.reduced (6).withTrimmedTop (TonalLookAndFeel::sectionTitleHeight);
         meter.setBounds (a.removeFromRight (24));
         a.removeFromRight (4);
-        const int cellW = a.getWidth() / 2;
-        mixKnob.setBounds    ({ a.getX(), a.getY(), cellW, a.getHeight() });
-        outputKnob.setBounds ({ a.getX() + cellW, a.getY(), cellW, a.getHeight() });
+        const int gap = 6;
+        const int cellW = (a.getWidth() - gap) / 2;
+        mixKnob.setBounds    ({ a.getX(),             a.getY(), cellW, a.getHeight() });
+        outputKnob.setBounds ({ a.getX() + cellW + gap, a.getY(), cellW, a.getHeight() });
     }
 
     // FILTER (row 2): the type combo spans the full width under the title
