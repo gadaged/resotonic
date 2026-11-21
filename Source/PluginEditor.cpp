@@ -108,9 +108,9 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
                                  juce::dontSendNotification);
     }
 
-    // v0.20: the popup is the STOCK juce::PopupMenu (vector font, themed) with
-    // 3 columns forced - the family sizes make the natural column breaks land
-    // exactly between families (15/15/17 rows)
+    // v0.20: the popup is the STOCK juce::PopupMenu (vector font, themed);
+    // explicit column breaks pin each family (header + its presets) into one
+    // column - 16/22/16 rows, so a header can never orphan at a column break
     presetBox.fillMenu = [this] (juce::PopupMenu& menu)
     {
         const auto names = processorRef.getPresetManager().getPresetNames();
@@ -123,10 +123,12 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
         addFamily ("DEFAULT",    0,  1);
         addFamily ("BODIES",     1,  7);
         addFamily ("TEXTURE",    7, 13);
+        menu.addColumnBreak();   // column 2 starts at DYNAMIC
         addFamily ("DYNAMIC",   13, 19);
         addFamily ("SQUASH",    19, 22);
         addFamily ("SURGICAL",  22, 25);
         addFamily ("NOISE",     25, 32);
+        menu.addColumnBreak();   // column 3 starts at CHIPTUNE
         addFamily ("CHIPTUNE",  32, 40);
     };
     lastSyncedPreset = processorRef.getPresetManager().getCurrentPreset();
@@ -384,8 +386,8 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
     filterFreqKnob.setTextSuffix (" Hz");
     canvas.addAndMakeVisible (filterQKnob);
     filterQKnob.attach (processorRef.apvts, tr::ids::filterQ);
-    // v0.20: the segmented "pixel" arc is retired - every knob uses the same
-    // smooth arc (user feedback: the mixed styles looked odd)
+    // v0.20: the FILTER knobs keep the smooth arc - the segmented "pixel" arc
+    // is BITCRUSH-only (user feedback: it fits the discrete crush steps there)
 
     // Row 2: BITCRUSH (compact knobs: the scope below shows what they do)
     canvas.addAndMakeVisible (crushBitsKnob);
@@ -396,6 +398,8 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
     canvas.addAndMakeVisible (crushMixKnob);
     crushMixKnob.attach (processorRef.apvts, tr::ids::crushMix);
     crushMixKnob.setTextSuffix ("%");
+    for (auto* knob : { &crushBitsKnob, &crushRateKnob, &crushMixKnob })
+        knob->setPixelKnob();
 
     crushPosButton.setButtonText ({});   // PRE/POST captions are drawn by the LnF
     crushPosButton.getProperties().set ("trPixelSwitch", 1);
