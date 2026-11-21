@@ -44,49 +44,13 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        // v0.20: the pixel logo renders ONCE into an integer-resolution image
-        // and is blitted 1:1 at a snapped device position - pixel-perfect at
-        // any window scale (drawing through the scaled canvas anti-aliased the
-        // cells into mush at fractional zooms).
-        const auto& pal = trgui::pal (*this);
-        const juce::Colour col (pal.accent);
-        const float s = TonalLookAndFeel::deviceScaleOf (*this);
-        const int cell = juce::jmax (1, (int) std::round (s * 3.0f));
-        if (img.isNull() || imgCell != cell || imgCol != col.getARGB())
-        {
-            constexpr const char* text = "RESOTONIC";
-            constexpr int numChars = 9;                // sizeof() on the pointer would be 8!
-            const int w = numChars * 6 * cell - cell;
-            img = juce::Image (juce::Image::ARGB, w, 7 * cell, true);
-            juce::Graphics ig (img);
-            juce::Path p;
-            float gx = 0.0f;
-            for (int i = 0; i < numChars; ++i)
-            {
-                TonalLookAndFeel::addPixelGlyph (p, (juce::juce_wchar) text[i], gx, 0.0f, (float) cell);
-                gx += 6.0f * cell;
-            }
-            ig.setColour (col);
-            ig.fillPath (p);
-            imgCol = col.getARGB();
-            imgCell = cell;
-        }
-        // blit 1:1 in device space: undo the canvas scale and land on whole
-        // device pixels, vertically centred in the component
-        const float bh = (float) getHeight();
-        const auto org = localPointToGlobal (juce::Point<float> (0, 0));
-        const auto dev = localPointToGlobal (getLocalBounds().toFloat().getPosition());
-        const float devX = std::floor (dev.x + ((float) getWidth() * s - img.getWidth()) * 0.5f);
-        const float devY = std::floor (dev.y + (bh * s - (float) img.getHeight()) * 0.5f);
-        const auto t = juce::AffineTransform::scale (1.0f / s, 1.0f / s)
-                           .translated ((devX - org.x) / s, (devY - org.y) / s);
-        g.drawImageTransformed (img, t);
+        // v0.20: the pixel logo = a VECTOR path (one merged outline) filled
+        // through the canvas transform - scales smoothly with the window and
+        // stays clean at any scale.
+        const auto r = getLocalBounds().toFloat();
+        TonalLookAndFeel::drawPixelTextCentred (g, *this, r,
+            "RESOTONIC", 3.0f, juce::Colour (trgui::pal (*this).accent));
     }
-
-private:
-    juce::Image img;
-    juce::uint32 imgCol = 0;
-    int imgCell = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PixelTitle)
 };
@@ -314,7 +278,7 @@ public:
                 g.setColour (juce::Colour (palette.frame));
                 g.fillRect (snapped);
             }
-            g.setFont (juce::Font (juce::FontOptions (r.header ? 11.0f : 13.0f)
+            g.setFont (juce::Font (juce::FontOptions (r.header ? 13.0f : 15.0f)
                                        .withStyle (r.header ? "Bold" : "Regular")));
             g.setColour (juce::Colour (r.id == currentId && ! r.header ? palette.accent
                                             : r.header ? palette.muted : palette.text));
@@ -373,7 +337,7 @@ private:
 
     void buildLayout (const Families& fams)
     {
-        constexpr float rowH = 26.0f, headerH = 30.0f, famGap = 8.0f, pad = 8.0f, colGap = 12.0f;
+        constexpr float rowH = 28.0f, headerH = 32.0f, famGap = 8.0f, pad = 8.0f, colGap = 12.0f;
         int maxChars = 8;
         for (const auto& f : fams)
         {
@@ -381,17 +345,19 @@ private:
             for (const auto& it : f.items)
                 maxChars = juce::jmax (maxChars, (int) it.name.length());
         }
-        const float colW = (float) maxChars * 7.5f + 26.0f;
+        const float colW = (float) maxChars * 8.0f + 26.0f;
 
-        // total content height -> pick 1-3 columns so the panel fits the screen
+        // total content height -> prefer 3 columns (the compact panel fits
+        // BELOW the combo instead of shifting to its side); shrink to 2/1 only
+        // when even that overflows the screen
         float total = 0.0f;
         for (const auto& f : fams)
             total += headerH + f.items.size() * rowH + famGap;
         const auto screen = juce::Desktop::getInstance().getDisplays()
                                 .getPrimaryDisplay()->userArea.toFloat();
-        int columns = 1;
-        while (columns < 3 && total / (float) columns > screen.getHeight() - 160.0f)
-            ++columns;
+        int columns = 3;
+        while (columns > 1 && total / (float) columns > screen.getHeight() - 160.0f)
+            --columns;
         const float target = juce::jmax (total / (float) columns, headerH + rowH + famGap);
 
         // greedy pack: whole families per column, a new column starts when the

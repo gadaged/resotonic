@@ -128,7 +128,6 @@ void TonalLookAndFeel::applyUiTheme (bool lightTheme, int newAccentIndex)
     pal = isLight ? trgui::kLightPalette : trgui::kDarkPalette;
     pal.accent = isLight ? trgui::kAccents[accentIndex].onLight
                          : trgui::kAccents[accentIndex].onDark;
-    pixelTextCache.clear();   // the cached lettering carries the old colours
     applyColours();
 }
 
@@ -237,8 +236,6 @@ void TonalLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int wi
 //==============================================================================
 // Pixel font: text is rendered as filled squares, one fillRect per pixel run.
 //==============================================================================
-juce::HashMap<juce::String, juce::Image> TonalLookAndFeel::pixelTextCache;
-
 float TonalLookAndFeel::pixelTextWidth (const char* text, float pixelSize) noexcept
 {
     // 5 columns + 1 column gap per glyph, trailing gap removed.
@@ -251,7 +248,7 @@ float TonalLookAndFeel::pixelTextWidth (const char* text, float pixelSize) noexc
 // One glyph as pixel-run rectangles appended to a SHARED path: the whole text
 // run fills as a single shape, so at fractional canvas scales the adjacent
 // cells can never split into dotted squares with seams between. x is the
-// glyph's left edge. (Public: the logo image renderer in PluginEditor uses it.)
+// glyph's left edge. (Public: the vector lettering builds one merged path.)
 void TonalLookAndFeel::addPixelGlyph (juce::Path& path, juce::juce_wchar ch, float x, float y,
                                       float pixelSize)
 {
@@ -277,17 +274,6 @@ void TonalLookAndFeel::addPixelGlyph (juce::Path& path, juce::juce_wchar ch, flo
             }
         }
     }
-}
-
-// Uniform design->device scale at the component's position (the editor canvas
-// scales uniformly) - used to quantize the pixel lettering.
-float TonalLookAndFeel::deviceScaleOf (const juce::Component& origin)
-{
-    const auto g0 = origin.localPointToGlobal (juce::Point<float> (0.0f, 0.0f));
-    const auto g1 = origin.localPointToGlobal (juce::Point<float> (8.0f, 8.0f));
-    const float sx = g1.x - g0.x;
-    const float sy = g1.y - g0.y;
-    return (sx > 0.0f && sy > 0.0f) ? 0.5f * (sx + sy) : 1.0f;
 }
 
 float TonalLookAndFeel::pixelTextWidth (const juce::String& text, float pixelSize) noexcept
@@ -342,80 +328,47 @@ void TonalLookAndFeel::drawPixelTextCentred (juce::Graphics& g, juce::Rectangle<
 }
 
 //==============================================================================
-// v0.20: origin-taking variants - the FINAL coordinates snap to whole device
-// pixels. A rect-level snap alone is undone by the centring step (the centred
-// x lands on a half device pixel again), which is exactly why some captions
-// rendered blurry while others stayed crisp.
+// v0.20: origin-taking variants render through the VECTOR path (the pixel
+// glyphs as one merged outline) - the lettering scales smoothly with the
+// window and stays clean at any scale. The origin parameter is kept for
+// interface compatibility; the path fill needs no device-space snapping.
 void TonalLookAndFeel::drawPixelTextCentred (juce::Graphics& g, const juce::Component& origin,
                                              juce::Rectangle<float> rect, const char* text,
                                              float pixelSize, juce::Colour colour)
 {
-    // v0.20: TWO snaps make the lettering crisp at ANY window scale. A design
-    // pixel cell spans (scale x pixelSize) device px - at a fractional zoom
-    // that is e.g. 1.13 device px, and every cell edge anti-aliases into mush
-    // (resizing changed which captions were blurry). So: (1) the pixel size
-    // quantizes to whole device pixels - glyphs are always drawn with integer
-    // cells; (2) the final x,y snap to whole device pixels.
-    const float s       = deviceScaleOf (origin);
-    const float psAdj   = juce::jmax (1.0f, std::round (s * pixelSize)) / s;
-    float x = rect.getCentreX() - pixelTextWidth (text, psAdj) * 0.5f;
-    float y = rect.getCentreY() - 3.5f * psAdj;
-    const auto g0 = origin.localPointToGlobal (juce::Point<float> (x, y));
-    const auto back = origin.getLocalPoint (nullptr,
-        juce::Point<float> (std::floor (g0.x), std::floor (g0.y)));
-    drawPixelText (g, text, back.x, back.y, psAdj, colour);
+    drawPixelText (g, origin, juce::String::fromUTF8 (text),
+                   rect.getCentreX() - pixelTextWidth (text, pixelSize) * 0.5f,
+                   rect.getCentreY() - 3.5f * pixelSize, pixelSize, colour);
 }
 
 void TonalLookAndFeel::drawPixelTextCentred (juce::Graphics& g, const juce::Component& origin,
                                              juce::Rectangle<float> rect, const juce::String& text,
                                              float pixelSize, juce::Colour colour)
 {
-    const float s       = deviceScaleOf (origin);
-    const float psAdj   = juce::jmax (1.0f, std::round (s * pixelSize)) / s;
-    float x = rect.getCentreX() - pixelTextWidth (text, psAdj) * 0.5f;
-    float y = rect.getCentreY() - 3.5f * psAdj;
-    const auto g0 = origin.localPointToGlobal (juce::Point<float> (x, y));
-    const auto back = origin.getLocalPoint (nullptr,
-        juce::Point<float> (std::floor (g0.x), std::floor (g0.y)));
-    drawPixelText (g, text, back.x, back.y, psAdj, colour);
+    drawPixelText (g, origin, text,
+                   rect.getCentreX() - pixelTextWidth (text, pixelSize) * 0.5f,
+                   rect.getCentreY() - 3.5f * pixelSize, pixelSize, colour);
 }
 
 void TonalLookAndFeel::drawPixelText (juce::Graphics& g, const juce::Component& origin,
                                       const juce::String& text, float x, float y,
                                       float pixelSize, juce::Colour colour)
 {
-    // v0.20: the text run renders ONCE into a cached integer-resolution image
-    // (one glyph cell = round(scale * pixelSize) device px) and blits 1:1 at a
-    // snapped device position - pixel-perfect lettering at any window zoom
-    // (drawing through the scaled canvas anti-aliased the cells into mush).
-    const float s    = deviceScaleOf (origin);
-    const int   cell = juce::jmax (1, (int) std::round (s * pixelSize));
-    const juce::String key = text + "|" + juce::String::toHexString (colour.getARGB())
-                           + "|" + juce::String (cell);
-    auto& img = pixelTextCache.getReference (key);
-    if (img.isNull())
+    // v0.20 (user suggestion): the pixel glyphs are a VECTOR path - one merged
+    // outline per text run, filled through the canvas transform. The lettering
+    // scales SMOOTHLY with the window (no quantization jumps), and the merged
+    // outline stays clean at any scale - no per-cell seams, no mush ("the SVG
+    // approach"). The pixel grid look is preserved by the 5x7 cell structure.
+    juce::Path p;
+    float gx = x;
+    for (int i = 0; i < text.length(); ++i)
     {
-        img = juce::Image (juce::Image::ARGB,
-                           juce::jmax (1, text.length() * 6 * cell), 7 * cell, true);
-        juce::Graphics ig (img);
-        juce::Path p;
-        float gx = 0.0f;
-        for (int i = 0; i < text.length(); ++i)
-        {
-            addPixelGlyph (p, text[i], gx, 0.0f, (float) cell);
-            gx += 6.0f * cell;
-        }
-        ig.setColour (colour);
-        ig.fillPath (p);
-        if (pixelTextCache.size() > 300)   // zoom sweeps pile up stale sizes
-            pixelTextCache.clear();
+        addPixelGlyph (p, text[i], gx, y, pixelSize);
+        gx += 6.0f * pixelSize;
     }
-    const auto g0  = origin.localPointToGlobal (juce::Point<float> (x, y));
-    const auto org = origin.localPointToGlobal (juce::Point<float> (0.0f, 0.0f));
-    const auto t = juce::AffineTransform::scale (1.0f / s, 1.0f / s)
-                       .translated ((std::floor (g0.x) - org.x) / s,
-                                    (std::floor (g0.y) - org.y) / s);
-    g.drawImageTransformed (img, t);
+    g.setColour (colour);
+    g.fillPath (p);
+    (void) origin;
 }
 
 //==============================================================================

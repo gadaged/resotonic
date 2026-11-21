@@ -20,12 +20,12 @@ namespace
             { { 208, 318, 260, 182 }, "NOTES"     },
             { { 476, 318, 192, 182 }, "RESONATOR" },
             { { 676, 318, 274, 182 }, "SQUASH"    },
-            // Row 2 (v0.20: FILTER slimmed 220 -> 190 so OUTPUT's title + AUTO
+            // Row 2 (v0.20: FILTER slimmed further so OUTPUT's title + AUTO
             // pill breathe; BITCRUSH took the freed width)
-            { {  10, 508, 190, 124 }, "FILTER"    },
-            { { 208, 508, 432, 124 }, "BITCRUSH"  },
-            { { 648, 508, 162, 124 }, "SQUASH CURVE" },
-            { { 818, 508, 132, 124 }, "OUTPUT"    },
+            { {  10, 508, 160, 124 }, "FILTER"    },
+            { { 178, 508, 442, 124 }, "BITCRUSH"  },
+            { { 628, 508, 162, 124 }, "SQUASH CURVE" },
+            { { 798, 508, 152, 124 }, "OUTPUT"    },
         }};
     }
 
@@ -846,7 +846,7 @@ void EditorCanvas::paint (juce::Graphics& g)
         // OUTPUT: the AUTO pill shares the title row - keep the centred
         // title clear of it.
         const int titleInset = std::strcmp (s.title, "OUTPUT") == 0 ? 66 : 0;
-        lnfRef.drawSectionPanel (g, s.bounds.toFloat(), s.title, titleInset, this);
+        lnfRef.drawSectionPanel (g, s.bounds.toFloat(), s.title, titleInset);
     }
 }
 

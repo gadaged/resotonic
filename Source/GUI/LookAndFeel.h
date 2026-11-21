@@ -157,11 +157,10 @@ public:
                                       float pixelSize, juce::Colour colour);
     static float pixelTextWidth (const char* text, float pixelSize) noexcept;
     static float pixelTextWidth (const juce::String& text, float pixelSize) noexcept;
-    // v0.20: exposed for the logo image renderer (PixelTitle blits a cached
-    // integer-resolution image instead of drawing through the scaled canvas).
+    // v0.20: exposed for the vector pixel-lettering (one merged path per text
+    // run, filled through the canvas transform - scales smoothly, stays clean).
     static void addPixelGlyph (juce::Path& path, juce::juce_wchar ch, float x, float y,
                                float pixelSize);
-    static float deviceScaleOf (const juce::Component& origin);
 
     // Vertical room reserved for the section title inside drawSectionPanel().
     static constexpr int sectionTitleHeight = 16;
@@ -172,10 +171,6 @@ private:
     trgui::Palette pal = trgui::kDarkPalette;
     bool isLight = false;
     int accentIndex = 0;
-    // v0.20: cached integer-resolution renders of the pixel lettering (key:
-    // text + colour + device cell size) - pixel style, crisp at any zoom.
-    // Static: the origin-taking drawPixelText is a static member too.
-    static juce::HashMap<juce::String, juce::Image> pixelTextCache;
 };
 
 namespace trgui
