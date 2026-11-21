@@ -127,7 +127,7 @@ Requirements: CMake 3.22+, Visual Studio 2022 with the "Desktop development with
 workload. JUCE is downloaded automatically (FetchContent).
 
 ```bat
-cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+cmake -S . -B build -A x64
 cmake --build build --config Release
 ```
 
@@ -152,8 +152,4 @@ Artefacts: `build\Resotonic_artefacts\Release\VST3\Resotonic.vst3` (auto-copied 
 
 ## License
 
-Released under the **GNU AGPL-3.0** (see `LICENSE`). The plugin is free and open source —
-if it earns a spot in your tracks, donations are appreciated:
-
-> 💛 Support: <!-- TODO: вставь свою ссылку (Boosty / CloudTips / крипта) -->
-> [donate link coming soon]
+Released under the **GNU AGPL-3.0** (see `LICENSE`). The plugin is free and open source.

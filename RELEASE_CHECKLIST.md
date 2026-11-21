@@ -10,9 +10,10 @@ Step-by-step for publishing a new release. Roughly 30 minutes of work.
    && `git push -u origin main` (do NOT push `experimental` unless you want to).
 3. Check GitHub renders README.md (mermaid scheme included) and LICENSE shows
    as "GNU Affero General Public License v3.0".
-4. Fill in real donation links in `.github/FUNDING.yml` and the README
-   "Support" section (Boosty / CloudTips — GitHub Sponsors is unavailable for
-   RF-resident maintainers).
+4. Donation links are intentionally hidden for now (no `.github/FUNDING.yml`,
+   no README "Support" section). If/when fundraising goes public, re-add
+   `FUNDING.yml` (Boosty / CloudTips — GitHub Sponsors is unavailable for
+   RF-resident maintainers) and a README "Support" section.
 5. Add topics to the repo page: `juce`, `vst3`, `audio-plugin`, `dsp`,
    `cpp`, `fl-studio`, `chiptune`, `resonator`.
 6. Replace `docs/screenshot.png` with a fresh UI capture (current one predates
