@@ -3,6 +3,59 @@
 All notable changes to Resotonic. The project follows semver-ish `MAJOR.MINOR.PATCH`
 where MINOR bumps are feature releases (the `VERSION` file drives `project()`).
 
+## [0.20.0] — 2026-11-21
+
+### Added
+- Key spelling override (`Auto / Sharps / Flats`) — explicit spellings like Eb major;
+  the key is shown as note letter + accidental sign (C..B, -/#/b).
+- **Cinnabar** accent (12th).
+- FILTER on-switch in the title row (the `Off` combo entry is gone; the type combo
+  spans the full width).
+- Tooltips for the output meter and the live chord notes; full tooltip audit
+  (target/scale/rate corrected and shortened, filter/output meter/filter switch added).
+- Predicted-snapshot display while bypassed (the editor shows the last known state
+  instead of freezing).
+
+### Changed
+- **Typography**: pixel glyphs render as ONE MERGED VECTOR PATH per text run — the
+  whole UI stays crisp at any window zoom (no seams, no mush, no quantization jumps);
+  the pixel logo, captions and section titles included.
+- Preset popup: the stock themed `juce::PopupMenu` with explicit column breaks —
+  every family (header + its presets) is pinned into one column (16/22/16 rows),
+  a header can never orphan at a column break. `Default` shows selected when the
+  host state matches no factory preset. Taller prev/next arrows further from the box.
+- Segmented "pixel" value arc on the BITCRUSH knobs only (FILTER knobs use the same
+  smooth arc as the rest of the plugin).
+- HS/AO mutual exclusion — ALL OCT cannot engage while HARMONIC SPREAD is on.
+- Section titles at 1.75 px cells; row-2 rebalance (FILTER/BITCRUSH/SQUASH/OUTPUT)
+  with an even MIX-OUTPUT gap.
+- Subtitle: "turns any sound into notes in your key".
+
+### Fixed
+- Inverted light/dark palette mapping in the theme application.
+- CrushScope hit-test (its tooltip was unreachable).
+- GameBoy Rain residual level.
+
+## [0.19.0] — 2026-11-18
+
+### Added
+- Note spelling by chord quality (7th/9th templates spell per quality), verified
+  across all 12 templates × 12 roots (new offline test case `NS`).
+- Multi-column preset popup.
+
+### Changed
+- Preset families corrected per audit: 12 presets moved (GameBoy Rain + the crushers
+  into CHIPTUNE, Tape Squash ↔ Soft Tape swap, the Notch pair reunited in SURGICAL,
+  SQUASH follows DYNAMIC); Pixel Drums removed (41 → 40 presets).
+
+### Fixed
+- Crash-audit pass: torn seqlock snapshot could feed NaN into the spectrum path;
+  theme/accent moved to processor atomics (a live-tree write raced host state calls);
+  all active menus dismissed in the editor destructor; message-thread assert in
+  `setStateInformation`; note-name strings rebuilt only on (root, chord) change.
+- Preset popup latch + theme audit fixes; flat glyph recode.
+- The offline test suite runs clean under AddressSanitizer (new ASAN harness).
+
 ## [0.18.0] — 2026-11-12
 
 ### Added

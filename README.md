@@ -1,9 +1,8 @@
 # Resotonic
 
-<!-- TODO: after creating the repo, replace USERNAME with the account name -->
-![CI](https://github.com/USERNAME/Resotonic/actions/workflows/ci.yml/badge.svg)
+![CI](https://github.com/gadaged/tonal-resonator/actions/workflows/ci.yml/badge.svg)
 ![License](https://img.shields.io/badge/license-AGPL--3.0-blue)
-![Version](https://img.shields.io/badge/version-0.18.0-orange)
+![Version](https://img.shields.io/badge/version-0.20.0-orange)
 ![Platform](https://img.shields.io/badge/platform-Windows%20VST3%20%2B%20Standalone-lightgrey)
 
 ![screenshot](docs/screenshot.png)
@@ -117,7 +116,7 @@ The factory `Default` preset equals the fresh-plugin state — fully transparent
 | Squash | Drive / Squash / Shape / Bias / Makeup | 0..24 dB / 0..36 dB / 0..1 / ±1 / 0..24 dB | 0 / 0 / 0.3 / 0 / 0 |
 | | Sync / Rate / Attack / Release | Free,BPM,Note / 4/1..1/16T / 1..200 ms / 10..2000 ms | Free / 1/8 / 10 / 150 |
 | Bitcrush | On / Bits / Rate / Mix / Position | on-off / 1..16 (16=off) / 500..48000 Hz / 0..100 % / Pre,Post | off / 16 / 48000 / 0 / Pre |
-| Filter | Type / Freq / Res | Off,LP,HP,BP / 20..20000 Hz / 0.5..8 | Off / 20000 / 0.71 |
+| Filter | On / Type / Freq / Res | on-off / LP,HP,BP / 20..20000 Hz / 0.5..8 | off / LP / 20000 / 0.71 |
 | Output | Mix / Output / Auto Gain | 0..100 % / ±24 dB / on-off | 100 % / 0 / off |
 </details>
 

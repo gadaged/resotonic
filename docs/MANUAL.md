@@ -23,7 +23,8 @@ Everything the README condenses, in full.
   ROLLOFF (how fast overtones fade, dB/oct), BANDWIDTH (resonance width in semitones),
   ALL OCT (global octave-series switch) and HS (harmonic spread: every harmonic lands in
   its own octave band — keeps the real overtone colour, kills the mid/high pile-up when
-  many notes are active).
+  many notes are active). HS and ALL OCT are mutually exclusive — engaging one switches
+  the other off.
 - **SQUASH**: presses the resonant peaks into a ceiling — the body of the sound stays, the
   peaks bend into harmonics. DRIVE feeds more signal in, SHAPE morphs soft ↔ hard clip,
   BIAS skews it (saw-like even harmonics), MAKEUP trims the level afterwards. The press
@@ -32,17 +33,20 @@ Everything the README condenses, in full.
 - **BITCRUSH**: bit depth + sample-rate hold with dry/wet and a PRE/POST switch (before
   the resonator = the grit sings too; after the squash = clean notes + grit on top). The
   scope shows input vs crushed waveform.
-- **FILTER**: LP / HP / BP *before* the resonator — shapes what the resonator "hears"
-  (marked PRE-RES in the UI).
+- **FILTER**: an on-switch in the section title + LP / HP / BP *before* the resonator —
+  shapes what the resonator "hears" (the switch sits in the title row; the tooltip
+  explains the signal position).
 - **AUTO GAIN** (OUTPUT title): matches the effect loudness to the input level — handy
   with deep resonance settings.
-- **THEME / ACCENT** (top right): dark or light UI, 9 accent colours. Stored per plugin
+- **THEME / ACCENT** (top right): dark or light UI, 12 accent colours. Stored per plugin
   instance with the project.
 
 ## Note spelling
 
 Chord note names follow the key: minor-ish scales use the relative major's accidentals, so
 C minor shows **C · Eb · G** (not D#). Major-ish scales lean sharp (C major → E, no Fb).
+The key row can force the spelling (`Auto` / `Sharps` / `Flats`) when you want an explicit
+Eb major instead of D# major.
 
 ## FOLLOW = MIDI in FL Studio (routing note)
 
