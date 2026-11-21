@@ -1,16 +1,17 @@
 # Resotonic
 
-![CI](https://github.com/gadaged/tonal-resonator/actions/workflows/ci.yml/badge.svg)
+![CI](https://github.com/gadaged/resotonic/actions/workflows/ci.yml/badge.svg)
 ![License](https://img.shields.io/badge/license-AGPL--3.0-blue)
 ![Version](https://img.shields.io/badge/version-0.20.0-orange)
 ![Platform](https://img.shields.io/badge/platform-Windows%20VST3%20%2B%20Standalone-lightgrey)
 
 ![screenshot](docs/screenshot.png)
 
-**Resotonic** resonates the notes of a chord, a whole scale, or all 12 semitones — plus
-their overtones — like sympathetic resonance on a piano with the pedal held down. Feed it
-white noise, rain, ambience, drums — and it sings the harmony you picked. A squash stage
-presses the result into rich harmonics; a pixel-flavoured bitcrush adds retro grit.
+**Resotonic** is a resonator effect. It places resonant bands at the frequencies of the
+harmony you pick: a chord, a scale, or all 12 semitones. Any input fed through those
+bands rings the selected notes together with their overtones, so noise, rain, ambience
+or drums start playing that harmony. A squash stage presses the result into rich
+harmonics, and a bitcrush adds retro grit.
 
 <!-- TODO: record a 15-20 s demo GIF (noise → chord, then FOLLOW=Audio) → docs/demo.gif -->
 <!-- ![demo](docs/demo.gif) -->
@@ -50,16 +51,6 @@ IN ──► BITCRUSH (pre) ──► FILTER ──► RESONATOR ──► SQUAS
 - **SQUASH**: the press into harmonics; SYNC `Free` / `BPM` / `Note`.
 - **BITCRUSH / FILTER**: grit before or after the resonator; tone shaping pre-res.
 - Full manual: [docs/MANUAL.md](docs/MANUAL.md)
-
-## Automation ideas
-
-1. TARGET Chord ↔ Scale — the chord "blooms" into the full scale
-2. BIAS ±1 — saturation timbre from warm to saw-like on drops
-3. SHAPE 0→1 over a long section — the wave gradually turns to stone
-4. SYNC=Note + SQUASH — the press breathes with every bass note
-5. FILTER FREQ down before a drop ("into the bathroom"), back up after
-6. KEY (root) — transpose the resonance across song sections
-7. MIX 30↔100 — parallel resonance swells
 
 ## DSP notes
 

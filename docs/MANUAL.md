@@ -65,19 +65,6 @@ documented for other MIDI-driven VST3 effects). Workarounds, in order of reliabi
 A hardware keyboard also works while the plugin window has focus (Standalone: through its
 MIDI settings).
 
-## Automation ideas
-
-1. TARGET Chord ↔ Scale — the chord "blooms" into the full scale
-2. BIAS ±1 — saturation timbre from warm to saw-like on drops
-3. SHAPE 0→1 over a long section — the wave gradually turns to stone
-4. SYNC=Note + SQUASH — the press breathes with every bass note
-5. FINE ±20 cents slow sweep — chorus-like detune of the resonance
-6. FILTER FREQ down before a drop ("into the bathroom"), back up after
-7. ROLLOFF 0↔12 — overtones ignite and fade
-8. CRUSH MIX 0→80 on a fill — digital collapse at the end of a phrase
-9. KEY (root) — transpose the resonance across song sections
-10. MIX 30↔100 — parallel resonance swells
-
 ## Preset families
 
 - **BODIES / TEXTURE / DYNAMIC / SURGICAL** — the classic Resotonic set: from subtle
