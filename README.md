@@ -123,8 +123,8 @@ The factory `Default` preset equals the fresh-plugin state — fully transparent
 <details>
 <summary>Building from source</summary>
 
-Requirements: CMake 3.22+, Visual Studio 2022 with the "Desktop development with C++"
-workload. JUCE is downloaded automatically (FetchContent).
+Requirements: CMake 3.22+, Visual Studio 2022 or newer with the "Desktop development
+with C++" workload. JUCE is downloaded automatically (FetchContent).
 
 ```bat
 cmake -S . -B build -A x64

@@ -99,8 +99,6 @@ target_compile_definitions(Resotonic PUBLIC
     JUCE_USE_CURL=0
     JUCE_VST3_CAN_REPLACE_VST2=0
     JUCE_DIRECT2D=1)
-    # note: the earlier "black editor" was a missing addAndMakeVisible(canvas),
-    # not a Direct2D issue - verified by window capture with/without the flag
 
 if(MSVC)
     # non-ASCII string literals (e.g. the width label) must stay UTF-8 for juce::String

@@ -60,13 +60,13 @@ namespace trgui
         { "Magenta",     0xffd14ee0, 0xffa635b0 },
         { "Pink",        0xfff08ac0, 0xffc24e8c },
         { "White",       0xffe6e6ee, 0xff4a4a56 },
-        // v0.20: appended (index 12) - the XS blueprint accent, user-voted;
-        // appending keeps the v0.11 name aliases and the legacy int mapping
+        // v0.20: appended (index 12); appending keeps the existing name
+        // aliases and the legacy int mapping
         { "Cinnabar",    0xffe0604c, 0xffc0392b },
     };
 
-    // v0.11 grew the table 9 -> 12 by insertion only (user feedback: richer
-    // reds/greens + Magenta between Violet and Pink). States saved by v0.10
+    // The accent table only ever grew by appending (richer reds/greens +
+    // Magenta between Violet and Pink), so states saved by early builds
     // store an int index; remap it onto the same colour in the new order.
     inline constexpr int kNumLegacyAccents = 9;
     inline constexpr int kLegacyAccentIndex[kNumLegacyAccents] = { 0, 1, 3, 4, 6, 7, 8, 10, 11 };

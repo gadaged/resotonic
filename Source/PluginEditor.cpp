@@ -387,7 +387,7 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
     canvas.addAndMakeVisible (filterQKnob);
     filterQKnob.attach (processorRef.apvts, tr::ids::filterQ);
     // v0.20: the FILTER knobs keep the smooth arc - the segmented "pixel" arc
-    // is BITCRUSH-only (user feedback: it fits the discrete crush steps there)
+    // is BITCRUSH-only (the discrete steps fit the crush behaviour)
 
     // Row 2: BITCRUSH (compact knobs: the scope below shows what they do)
     canvas.addAndMakeVisible (crushBitsKnob);
