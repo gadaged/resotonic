@@ -8,7 +8,8 @@
 // yellow -6..-3 dBFS ("light crush"), red above -3 dBFS ("audible crush").
 // The editor drives it via update() (~30 Hz); smoothing, peak-hold and
 // clip-hold state are kept here.
-class LevelMeter : public juce::Component
+class LevelMeter : public juce::Component,
+                   public juce::SettableTooltipClient
 {
 public:
     explicit LevelMeter (tr::LevelMeterSource& source);

@@ -21,7 +21,9 @@ public:
     explicit CrushScopeView (tr::CrushScopePublisher& pub) : publisher (pub)
     {
         setOpaque (true);
-        setInterceptsMouseClicks (false, false);
+        // v0.20: intercepts on - the component carries a tooltip, and with
+        // mouse interception off JUCE's hit test never reaches it
+        setInterceptsMouseClicks (true, false);
     }
 
     void update()

@@ -48,7 +48,7 @@ SpectrumView::SpectrumView (tr::SpectrumFifo& fifo, tr::SpectrumFifo& inputFifo,
 
     setOpaque (true);
     setInterceptsMouseClicks (true, false);
-    setTooltip ("orange curves: resonance bands; grey trace: input; shaded area: removed by RESID");
+    setTooltip ("coloured curves: resonance bands; grey trace: input; shaded area: removed by Residual");
 }
 
 SpectrumView::~SpectrumView()
@@ -558,7 +558,7 @@ void SpectrumView::mouseMove (const juce::MouseEvent& e)
     if (hovered >= 0)
         setTooltip ("drag: gain | Shift+drag: fine detune | wheel: width");
     else
-        setTooltip ("orange curves: resonance bands; grey trace: input; shaded area: removed by RESID");
+        setTooltip ("coloured curves: resonance bands; grey trace: input; shaded area: removed by Residual");
 }
 
 void SpectrumView::mouseExit (const juce::MouseEvent&)

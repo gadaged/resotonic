@@ -171,7 +171,8 @@ private:
 // copies the lock-free FollowInfo atomics on the editor timer; paint() only
 // reads the cached copies (no allocations). Hidden entirely in non-Chord
 // targets by the editor.
-class FollowInfoView : public juce::Component
+class FollowInfoView : public juce::Component,
+                       public juce::SettableTooltipClient
 {
 public:
     explicit FollowInfoView (tr::FollowInfo& infoRef) : info (infoRef)

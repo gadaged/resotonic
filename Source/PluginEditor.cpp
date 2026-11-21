@@ -219,7 +219,7 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
     keySpellBox.addItem (" ", 1);   // no accidental: the combo shows blank
     keySpellBox.addItem ("#", 2);
     keySpellBox.addItem ("b", 3);
-    keySpellBox.setTooltip ("Key accidental: none, sharp or flat - with the note letter this IS the key (E + b = Eb); it also sets the chord-note spelling");
+    keySpellBox.setTooltip ("Key accidental: none, sharp or flat - E + b = Eb; also sets the chord-note spelling");
     canvas.addAndMakeVisible (keySpellBox);
     keyBox.onChange = [this] { syncKeyFromUi(); };
     keySpellBox.onChange = [this] { syncKeyFromUi(); };
@@ -762,16 +762,16 @@ void TonalResonatorAudioProcessorEditor::setTooltips()
     residualKnob.setTooltip ("Residual: level of the signal that does not resonate (100% = off)");
 
     keyBox.setTooltip ("Key: root note of the scale");
-    targetBox.setTooltip ("Target: Chord = four chord slots; Scale / Chromatic = notes built from the scale");
-    scaleBox.setTooltip ("Scale: source scale for Scale/Chromatic targets and follow");
+    targetBox.setTooltip ("Target: Chord = four chord slots; Scale = scale degrees; Chromatic = all 12 notes");
+    scaleBox.setTooltip ("Scale: note set for the Scale target and for Follow harmonisation");
     chordBox.setTooltip ("Chord: interval template for the root / 3rd / 5th / 7th slots");
     octaveKnob.setTooltip ("Octave: transposes all resonator frequencies");
     followBox.setTooltip ("Follow: Off = static chord; Audio = retune the chord to the input pitch (sidechain if routed)");
 
     for (int i = 0; i < 4; ++i)
     {
-        const auto roleName = juce::String (roleNames[i]);
-        gainKnobs[i].setTooltip (roleName + " gain: level of the slot (fine/spread: drag the node on the spectrum)");
+        const auto roleName = juce::String (i == 3 ? "7TH/9TH" : roleNames[i]);
+        gainKnobs[i].setTooltip (roleName + " gain: level of the slot (fine/spread: edit the node on the spectrum)");
         allOctNoteButtons[i].setTooltip (roleName + " all octaves: harmonics = octave series (f, 2f, 4f...)");
     }
 
@@ -789,7 +789,7 @@ void TonalResonatorAudioProcessorEditor::setTooltips()
     biasKnob.setTooltip ("Bias: shifts the clipper operating point (even harmonics)");
     makeupKnob.setTooltip ("Makeup: post-squash make-up gain");
     syncBox.setTooltip ("Sync: attack/release time base (Free / BPM / Note)");
-    rateBox.setTooltip ("Rate: note division for BPM/Note sync");
+    rateBox.setTooltip ("Rate: note division for BPM sync");
     attackKnob.setTooltip ("Attack: squash envelope attack time");
     releaseKnob.setTooltip ("Release: squash envelope release time");
     squashOnButton.setTooltip ("Squash on/off");
@@ -797,7 +797,10 @@ void TonalResonatorAudioProcessorEditor::setTooltips()
     mixKnob.setTooltip ("Mix: wet/dry blend");
     outputKnob.setTooltip ("Output: final level trim");
 
-    filterTypeBox.setTooltip ("Filter type: LowPass / HighPass / BandPass. The filter always shapes the signal BEFORE the resonator (pre-resonator)");
+    filterTypeBox.setTooltip ("Filter type: low-pass / high-pass / band-pass (always pre-resonator)");
+    filterOnButton.setTooltip ("Filter on/off");
+    meter.setTooltip ("Output level: RMS bar, peak line (post-fader)");
+    followInfoView.setTooltip ("Live chord notes, one per slot (spelled in the current key)");
     filterFreqKnob.setTooltip ("Filter cutoff frequency");
     filterQKnob.setTooltip ("Filter resonance (Q)");
 
