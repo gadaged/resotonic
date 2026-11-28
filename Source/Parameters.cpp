@@ -121,7 +121,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         ParameterID { ids::crushPos, 1 }, "Crush Position", StringArray { "Pre", "Post" }, 0));
 
     layout.add (std::make_unique<AudioParameterChoice> (
-        ParameterID { ids::filterType, 1 }, "Filter Type", StringArray { "Off", "LP", "HP", "BP" }, 0));
+        ParameterID { ids::filterType, 1 }, "Filter Type", StringArray { "Off", "LP", "HP", "BP" }, 1));
     NormalisableRange<float> filterFreqRange (20.0f, 20000.0f, 1.0f);
     filterFreqRange.setSkewForCentre (1000.0f);
     addFloat (ids::filterFreq, "Filter Freq", filterFreqRange, 20000.0f, FloatAttrs().withLabel (" Hz"));

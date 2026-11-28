@@ -39,12 +39,8 @@ void SquashEngine::prepare (double sampleRate, int maxBlockSize)
     workBuffer.clear();
 
     oversampler.initProcessing ((size_t) workBlock);
-    oversampler.reset();
-
     reportedLatency = osEnabled ? (int) std::ceil (oversampler.getLatencyInSamples()) : 0;
     dryDelayLen = juce::jlimit (0, kDelayCap, reportedLatency);
-    delayPos = 0;
-
     const float fsF = (float) fs;
     aDepth = 1.0f - std::exp (-1.0f / (0.0015f * fsF));
     aCtrl  = 1.0f - std::exp (-1.0f / (kSmoothingTauSec * fsF));
@@ -56,6 +52,16 @@ void SquashEngine::prepare (double sampleRate, int maxBlockSize)
     refractoryLen = (int) (0.100f * fsF);
     fallbackAfter = (int) (2.0 * fs);
 
+    reset();
+}
+
+void SquashEngine::reset() noexcept
+{
+    oversampler.reset();
+    delayPos = 0;
+    for (auto& channel : dryDelay)
+        std::fill_n (channel, kDelayCap, 0.0f);
+    wetDormant = false;
     envV = 0.0f; phase = phaseIdle; attackLeft = 0;
     amtSm = 0.0f; driveGainSm = 1.0f; shapeSm = shapeT; biasSm = biasT; makeupSm = 1.0f;
     fastEnv = slowEnv = prevFast = 0.0f;
@@ -243,6 +249,7 @@ void SquashEngine::process (juce::AudioBuffer<float>& buffer, bool noteOnHit, bo
             // converges to the (delayed) dry path; env logic keeps running
             const float depthTarget = onT ? squashDbT * envV : 0.0f;
             amtSm       += aDepth * (depthTarget - amtSm);
+            if (! onT && amtSm < 1.0e-5f) amtSm = 0.0f;
             driveGainSm += aCtrl * (driveTarget - driveGainSm);
             shapeSm     += aCtrl * (shapeT - shapeSm);
             biasSm      += aCtrl * (biasT - biasSm);
@@ -257,8 +264,22 @@ void SquashEngine::process (juce::AudioBuffer<float>& buffer, bool noteOnHit, bo
             prevFast = fastEnv;
         }
 
+        // A fully bypassed wet path cannot affect the output. Keep the dry
+        // delay and control states running; restart wet DSP on re-engagement.
+        const bool skipWet = ! onT && wArr[0] == 0.0f && wArr[chunk - 1] == 0.0f;
+        if (! skipWet && wetDormant)
+        {
+            oversampler.reset();
+            dcX1[0] = dcX1[1] = dcY1[0] = dcY1[1] = 0.0f;
+        }
+        wetDormant = skipWet;
         // --- pass B: soft/hard clip curve, 2x oversampled ---
-        if (osEnabled)
+        if (skipWet)
+        {
+            juce::FloatVectorOperations::clear (wetL, chunk);
+            juce::FloatVectorOperations::clear (wetR, chunk);
+        }
+        else if (osEnabled)
         {
             float* dryPtrs[2] = { dryL, dryR };
             juce::dsp::AudioBlock<float> dryBlock (dryPtrs, 2, (size_t) chunk);
@@ -310,7 +331,7 @@ void SquashEngine::process (juce::AudioBuffer<float>& buffer, bool noteOnHit, bo
 
             // DC blocker on the wet path only: it kills the tanh DC offset while
             // the dry path stays bit-transparent at zero squash depth.
-            for (int ch = 0; ch < 2; ++ch)
+            if (! skipWet) for (int ch = 0; ch < 2; ++ch)
             {
                 const float wv = ch == 0 ? wetL[i] : wetR[i];
                 const float wb = wv - dcX1[ch] + dcR * dcY1[ch];

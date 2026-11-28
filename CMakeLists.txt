@@ -21,20 +21,30 @@ FetchContent_Declare(JUCE
     GIT_SHALLOW TRUE)
 FetchContent_MakeAvailable(JUCE)
 
+set(RESOTONIC_FORMATS VST3 Standalone)
+if(APPLE)
+    list(APPEND RESOTONIC_FORMATS AU)
+endif()
+
+option(RESOTONIC_COPY_PLUGIN "Copy built plugins to the per-user plugin directory" ${WIN32})
+set(RESOTONIC_COPY_ARGS COPY_PLUGIN_AFTER_BUILD ${RESOTONIC_COPY_PLUGIN})
+if(WIN32)
+    list(APPEND RESOTONIC_COPY_ARGS VST3_COPY_DIR "$ENV{LOCALAPPDATA}/Programs/Common/VST3")
+endif()
+
 juce_add_plugin(Resotonic
     PRODUCT_NAME "Resotonic"
     COMPANY_NAME "gadaged"
     PLUGIN_MANUFACTURER_CODE Gdgd
     PLUGIN_CODE Rstn
-    FORMATS VST3 Standalone
+    FORMATS ${RESOTONIC_FORMATS}
     VST3_CATEGORIES Fx
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT TRUE
     NEEDS_MIDI_OUTPUT FALSE
     IS_MIDI_EFFECT FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS FALSE
-    COPY_PLUGIN_AFTER_BUILD TRUE
-    VST3_COPY_DIR "$ENV{LOCALAPPDATA}/Programs/Common/VST3"
+    ${RESOTONIC_COPY_ARGS}
 )
 
 juce_add_binary_data(ResotonicPresets SOURCES
@@ -98,7 +108,7 @@ target_compile_definitions(Resotonic PUBLIC
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
     JUCE_VST3_CAN_REPLACE_VST2=0
-    JUCE_DIRECT2D=1)
+    $<$<PLATFORM_ID:Windows>:JUCE_DIRECT2D=1>)
 
 if(MSVC)
     # non-ASCII string literals (e.g. the width label) must stay UTF-8 for juce::String
@@ -114,3 +124,20 @@ target_link_libraries(Resotonic
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags
         juce::juce_recommended_warning_flags)
+
+
+include(CTest)
+if(BUILD_TESTING)
+    foreach(suite IN ITEMS sine_test baseline_note regression_test)
+        add_executable(resotonic_${suite} tests/${suite}.cpp)
+        target_include_directories(resotonic_${suite} PRIVATE "${juce_SOURCE_DIR}/modules")
+        target_compile_definitions(resotonic_${suite} PRIVATE
+            JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1 RESOTONIC_TEST_REAL_PRESETS=1)
+        target_link_libraries(resotonic_${suite} PRIVATE Resotonic ResotonicPresets)
+        if(MSVC)
+            target_compile_options(resotonic_${suite} PRIVATE /utf-8)
+            target_link_options(resotonic_${suite} PRIVATE /STACK:16777216)
+        endif()
+        add_test(NAME ${suite} COMMAND resotonic_${suite})
+    endforeach()
+endif()

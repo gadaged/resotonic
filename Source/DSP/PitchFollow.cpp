@@ -23,18 +23,28 @@ void PitchFollowEngine::prepare (double sampleRate, int maxBlockSize)
     juce::ignoreUnused (maxBlockSize);   // all buffers are fixed-size members
 
     fs = sampleRate;
+    decimFactor = juce::jmax (1, (int) std::lround (fs / 12000.0));
+    detectInterval = juce::jmax (1, (int) std::lround (256.0 * fs / 48000.0));
 
-    // Anti-alias one-pole at ~4 kHz: below the fs/4 Nyquist (6 kHz at 48k)
-    // enough for pitch tracking (the autocorrelation only needs the fundamental).
-    // Low sample rates: the cutoff must also stay under the decimated
-    // Nyquist (fs/8) or the x4 decimation folds everything above it into
-    // the analysis band (4 kHz at fs = 8k sits right at that Nyquist).
-    const float lpHz = juce::jmin (kLpCutoffHz, 0.1f * (float) fs);
-    lpA = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * lpHz / (float) fs);
-    lpZ = 0.0f;
-    decimPhase = 0;
+    // A single pole does not reject frequencies near multiples of the
+    // decimated rate: a 11945 Hz sine aliases to 55 Hz at 12 kHz.
+    const double cutoff = juce::jmin ((double) kLpCutoffHz, 0.4 * fs / decimFactor);
+    const double w = 6.2831853071795864769 * cutoff / fs;
+    const double c = std::cos (w);
+    constexpr double qs[2] = { 0.541196100146197, 1.306562964876377 };
+    for (int i = 0; i < 2; ++i)
+    {
+        auto& f = antiAlias[i];
+        const double alpha = std::sin (w) / (2.0 * qs[i]);
+        const double inv = 1.0 / (1.0 + alpha);
+        f.b0 = (1.0 - c) * 0.5 * inv;
+        f.b1 = 2.0 * f.b0;
+        f.b2 = f.b0;
+        f.a1 = -2.0 * c * inv;
+        f.a2 = (1.0 - alpha) * inv;
+    }
 
-    const float fsDecim = (float) (fs / (double) kDecimFactor);
+    const float fsDecim = (float) (fs / (double) decimFactor);
     lagMin = juce::jmax (2, (int) std::floor (fsDecim / 1000.0f));            // f0 <= 1000 Hz
     lagMax = juce::jmin (kWindow / 2, (int) std::ceil (fsDecim / 55.0f));     // f0 >= 55 Hz
     // the peak picker reads nsdf[lag +/- 1], keep one guard lag on each side
@@ -47,6 +57,8 @@ void PitchFollowEngine::prepare (double sampleRate, int maxBlockSize)
 void PitchFollowEngine::reset() noexcept
 {
     juce::zeromem (window, sizeof (window));
+    for (auto& f : antiAlias) f.z1 = f.z2 = 0.0;
+    decimPhase = 0;
     windowPos = 0;
     windowFill = 0;
     baseCount = 0;
@@ -73,18 +85,19 @@ void PitchFollowEngine::process (const float* mono, int numSamples) noexcept
 
     for (int i = 0; i < numSamples; ++i)
     {
-        lpZ += lpA * (mono[i] - lpZ);
+        const double x = std::isfinite (mono[i]) ? mono[i] : 0.0;
+        const double filtered = antiAlias[1].process (antiAlias[0].process (x));
 
-        if (++decimPhase >= kDecimFactor)
+        if (++decimPhase >= decimFactor)
         {
             decimPhase = 0;
-            window[windowPos] = lpZ;                       // take every 4th filtered sample
+            window[windowPos] = (float) filtered;                       // take every decimFactor-th filtered sample
             windowPos = (windowPos + 1) & kWindowMask;
             if (windowFill < kWindow)
                 ++windowFill;
         }
 
-        if (++baseCount >= kDetectInterval)
+        if (++baseCount >= detectInterval)
         {
             baseCount = 0;
             // detection only starts once a full window is available (~85 ms)
@@ -176,24 +189,28 @@ void PitchFollowEngine::runDetection() noexcept
     // the smallest lag at max confidence. Gate on peak-to-peak RELATIVE to the
     // rms as well: a real tone has p2p ~= 2.8 * rms, a DC-dominated window
     // (offset >> signal) has p2p << rms. Treat it exactly like the rms gate.
-    if (rms < kSilenceRms || wMax - wMin < juce::jmax (1.0e-3f, 0.05f * rms))
+    auto rejectFrame = [&]
     {
-        // silence accumulates; after > 1 s the lock is dropped so the
-        // processor falls back to the static chord
-        silenceSec += (double) kDetectInterval / fs;
+        silenceSec += (double) detectInterval / fs;
+        activeConf = 0.0;
+        candidatePc = -1;
+        candidateHits = 0;
+        candidateSec = 0.0;
+        candidateF0 = 0.0;
         if (silenceSec > 1.0)
         {
             activePc = -1;
-            candidatePc = -1;
-            candidateHits = 0;
-            candidateSec = 0.0;
             activeF0 = 0.0;
-            activeConf = 0.0;
-            pcHoldSec = 0.0;   // no lock to pin: a stale hold would delay the re-lock
+            pcHoldSec = 0.0;
+            lockSinceSec = 0.0;
+            ambigPublish = polyHighSec = 0.0;
         }
+    };
+    if (rms < kSilenceRms || wMax - wMin < juce::jmax (1.0e-3f, 0.05f * rms))
+    {
+        rejectFrame();
         return;
     }
-    silenceSec = 0.0;
 
     // full nominal lag range; the +1/-1 guards keep the picker's nsdf[lag +/- 1]
     // reads and the parabolic refinement inside the computed range
@@ -209,7 +226,7 @@ void PitchFollowEngine::runDetection() noexcept
     bool restricted = false;
     if (activePc >= 0 && activeF0 > 0.0 && activeConf >= (double) kConfidenceGate)
     {
-        const double fsDecim = fs / (double) kDecimFactor;
+        const double fsDecim = fs / (double) decimFactor;
         const int lagLo = (int) std::floor (fsDecim / (activeF0 * 2.0));   // f0 max = 2*f0
         const int lagHi = (int) std::ceil  (fsDecim / (activeF0 * 0.5));   // f0 min = f0/2
         const int rLo = juce::jmax (fullLo, lagLo - 1);
@@ -224,6 +241,13 @@ void PitchFollowEngine::runDetection() noexcept
     bool nsdfIsFull = ! restricted;   // v0.14: is nsdf[] covering the full range?
 
     float globalMax = computeNsdf (lo, hi);
+    auto completeNsdf = [&]
+    {
+        if (nsdfIsFull) return;
+        if (lo > fullLo) globalMax = juce::jmax (globalMax, computeNsdf (fullLo, lo - 1));
+        if (hi < fullHi) globalMax = juce::jmax (globalMax, computeNsdf (hi + 1, fullHi));
+        nsdfIsFull = true;
+    };
     int peakLag;
     float peakVal;
     pickPeak (juce::jmax (lagMin, lo + 1), juce::jmin (lagMax, hi - 1),
@@ -232,9 +256,8 @@ void PitchFollowEngine::runDetection() noexcept
     if (restricted && peakVal < (float) kConfidenceGate)
     {
         // escape: nothing usable near the locked f0 - rescan the full range
-        globalMax = computeNsdf (fullLo, fullHi);
+        completeNsdf();
         pickPeak (lagMin, lagMax, kPeakThreshold * globalMax, peakLag, peakVal);
-        nsdfIsFull = true;
     }
     else if (restricted && (peakLag >= hi - 1 || peakLag <= lo + 1))
     {
@@ -242,18 +265,16 @@ void PitchFollowEngine::runDetection() noexcept
         // argmax. An input below half the locked f0 yields a boundary-clamped
         // ~f0/2 artifact; the octave guard would then hold the stale lock
         // forever (case R). An edge-clamped fallback is not a usable peak.
-        globalMax = computeNsdf (fullLo, fullHi);
+        completeNsdf();
         pickPeak (lagMin, lagMax, kPeakThreshold * globalMax, peakLag, peakVal);
-        nsdfIsFull = true;
     }
 
-    if (peakLag <= 0)
+    if (peakLag <= 0 || peakVal < (double) kConfidenceGate)
+    {
+        rejectFrame();
         return;
-
-    // confidence = NSDF peak: a clean periodic signal sits near 1.0, noise stays
-    // well below; low confidence keeps the current lock (hold)
-    if (peakVal < (double) kConfidenceGate)
-        return;
+    }
+    silenceSec = 0.0;
 
     // --- parabolic interpolation around the integer lag (sub-lag precision) ---
     const double y0 = nsdf[peakLag - 1], y1 = nsdf[peakLag], y2 = nsdf[peakLag + 1];
@@ -263,7 +284,7 @@ void PitchFollowEngine::runDetection() noexcept
         delta = juce::jlimit (-0.5, 0.5, 0.5 * (y0 - y2) / denom);
     const double refinedLag = (double) peakLag + delta;
 
-    const float fsDecim = (float) (fs / (double) kDecimFactor);
+    const float fsDecim = (float) (fs / (double) decimFactor);
     const double f0 = (double) fsDecim / refinedLag;
 
     // --- octave guard (v0.11): a reading one octave below/above the locked
@@ -286,7 +307,7 @@ void PitchFollowEngine::runDetection() noexcept
 
     // --- pin (v0.9): a freshly changed pitch class cannot change again for
     // >= 300 ms, so an ambiguous reading can never flip the note straight back
-    const double measureSec = (double) kDetectInterval / fs;
+    const double measureSec = (double) detectInterval / fs;
 
     // v0.14 poly witness: the strongest NSDF local maximum at a lag
     // incommensurate with the picked period. While locked the search above ran
@@ -294,8 +315,7 @@ void PitchFollowEngine::runDetection() noexcept
     // already captured, overwriting nsdf[] is safe) so a wide-voiced chord's
     // partner peak is always seen. A held chord keeps a partner peak >= ~0.765
     // (the flip bound); a mono tone has only commensurate peaks.
-    if (! nsdfIsFull)
-        globalMax = computeNsdf (fullLo, fullHi);   // re-scan: the ratio's denominator must be the FULL-range max
+    completeNsdf();   // fill only missing lags; denominator is the full-range max
     float ambig = 0.0f;
     if (globalMax > 0.05f)
         for (int L = juce::jmax (1, fullLo) + 1; L <= fullHi - 1; ++L)

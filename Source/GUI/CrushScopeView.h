@@ -29,19 +29,16 @@ public:
     void update()
     {
         tr::CrushScopeFrame f;
-        if (! publisher.read (f))
-            return;   // the audio thread has not published anything yet
-        if (std::memcmp (&f, &frame, sizeof (tr::CrushScopeFrame)) == 0)
-            return;   // same frame as drawn -> keep the cached paths
-
-        frame = f;
-        hasFrame = true;
-        // v0.11: the audio thread publishes a frame every block (~every 10 ms),
-        // so redrawing each editor tick made the trace race past the eye. Keep
-        // the latest frame but rebuild only every 3rd tick (~10 fps at the
-        // 30 Hz editor timer) - slow enough to follow.
-        if (++redrawTick % 3 != 0)
-            return;
+        if (publisher.read (f) && (! hasFrame || std::memcmp (&f, &frame, sizeof (f)) != 0))
+        {
+            frame = f;
+            hasFrame = true;
+            pendingRedraw = true;
+        }
+        if (++redrawTick < 3) return;
+        redrawTick = 0;
+        if (! pendingRedraw) return;
+        pendingRedraw = false;
         rebuildPaths();
         repaint();
     }
@@ -111,6 +108,7 @@ private:
     juce::Path inputPath, crushedPath;
     bool hasFrame = false;
     int  redrawTick = 0;
+    bool pendingRedraw = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (CrushScopeView)
 };

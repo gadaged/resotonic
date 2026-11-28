@@ -326,6 +326,11 @@ private:
     // v0.20: the key NOTE/SIGN pair <-> chromatic root parameter
     void syncKeyFromUi();
     void syncKeyUI();
+    // v0.20.1: the filter type combo is mapped by hand - the stock
+    // ComboBoxAttachment matches combo items by INDEX and runs out of step
+    // with the 4-choice parameter (the box holds only LP/HP/BP, ids 2..4)
+    void applyFilterTypeSelection();
+    void syncFilterType();
     void fillComboFromParameter (juce::ComboBox& box, const char* paramID);
     void setTooltips();
 
@@ -436,10 +441,11 @@ private:
     // pair too (v0.20 - the pair maps onto the chromatic root parameter).
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment>
         targetAttachment, scaleAttachment,
-        syncAttachment, rateAttachment, filterTypeAttachment;
+        syncAttachment, rateAttachment;   // filterType is manual - see above
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>
         allOctAttachment, harmSpreadAttachment, squashOnAttachment, crushOnAttachment,
-        crushPosAttachment, autoGainAttachment, filterOnAttachment;
+        crushPosAttachment, autoGainAttachment;
+    std::unique_ptr<juce::ParameterAttachment> filterOnAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>
         allOctNoteAttachments[4];
 

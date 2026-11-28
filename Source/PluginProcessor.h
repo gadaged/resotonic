@@ -21,7 +21,10 @@ public:
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}
     bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
+    using juce::AudioProcessor::processBlock;
+    using juce::AudioProcessor::processBlockBypassed;
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    void processBlockBypassed (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
 
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override                  { return true; }
@@ -50,9 +53,8 @@ public:
     std::atomic<int> uiAccentIndex { -1 };   // -1 = default (0), else kAccents index
 
     //=== v0.20: the bypassed-plugin display - the editor's timer calls this;
-    //=== an unchanged seqlock sequence means the audio path is idle (the host
-    //=== bypassed the plugin) and the parameter-only predicted layout is
-    //=== published so the spectrum still tracks the knobs ===
+    //=== unchanged audio sequence suggests idle; the message thread keeps a
+    //=== separate predicted layout for the spectrum while bypassed ===
     void publishPredictedSnapshotIfIdle();
 
     //=== shared GUI state (thread-safe, see Parameters.h) ===
@@ -66,12 +68,18 @@ public:
     tr::PresetManager&     getPresetManager()      { return presetManager; }
 
 private:
-    void removeHeldNote (int note) noexcept;
+    void removeHeldNote (int note, int channel) noexcept;
+    void processSegment (juce::AudioBuffer<float>& buffer, const float* const* sidechain,
+                         int sidechainChannels, int followIdx, int targetIdx, int syncIdx,
+                         bool finalSegment, bool noteOnHit, double bpm, double ppq, bool playheadValid);
+    void publishLevels (const juce::AudioBuffer<float>& buffer, int numChannels) noexcept;
+    float delayDry (int channel, float input, int latency) noexcept;
+    bool handleMidi (const juce::MidiMessageMetadata& meta) noexcept;
     // v0.20: the display-relevant slice of the processBlock snapshot, built
     // from the current parameters without runtime follow state
     tr::ControlSnapshot makePredictedSnapshot() const;
-    int lastPubSeq = -1;    // last seqlock sequence seen by the idle check
-    int lastIdleFp = 0;     // fingerprint of the last predicted publish
+    std::uint32_t lastPubSeq = 0;
+    std::atomic<double> displaySampleRate { 44100.0 };
     int idleTickGate = 0;   // publishes at most every 3rd idle tick (~10 Hz)
 
     //=== raw parameter cache (read once per block on the audio thread) ===
@@ -130,25 +138,29 @@ private:
 
     tr::ResonatorEngine engine;
     tr::SquashEngine squash;
-    tr::BitCrushEngine bitcrush;
+    tr::BitCrushEngine crushPre, crushPost;
     tr::ToneFilterEngine toneFilter;
     tr::PitchFollowEngine pitchFollow;
+    double runSampleRate = 48000.0;       // rate the engines were prepared for (guarded, see prepareToPlay)
 
     juce::AudioBuffer<float> dryBuffer;      // raw input kept aside for the wet/dry mix
     // dry-path delay ring: aligns the global mix with the squash oversampling latency
     static constexpr int kDryDelayCap = 64;  // power of two; real latency is ~4-16 samples
     float dryDelay[2][kDryDelayCap] = {};
     int   dryPos = 0;
+    bool wasBypassed = false;
     juce::AudioBuffer<float> followMono;     // mono downmix tap for the audio pitch follower
-    juce::SmoothedValue<float> mixGain, outputGain;
-    // v0.18 auto gain: wet-path trim (linear), smoothed per sample towards a
-    // per-block recomputed target; rides only the wet branch of the mix
-    float autoTrimLin = 1.0f;
-    float autoTrimTargetLin = 1.0f;
+    juce::SmoothedValue<float> mixGain, outputGain, bypassRecovery;
+    // Auto Gain compares delay-aligned powers on a continuous time base.
+    float autoTrimLin = 1.0f, autoTrimTargetLin = 1.0f;
+    float autoTrimAlpha = 0.0f, autoPowerAlpha = 0.0f;
+    double dryPower = 0.0, wetPower = 0.0;
+    int autoGainCountdown = 0;
 
-    static constexpr int kHeldCapacity = 16;
+    static constexpr int kHeldCapacity = 16 * 128;
     int heldNotes[kHeldCapacity] = {};       // LIFO stack, top = most recent note
     int heldCount = 0;
+    bool lastPitchSidechain = false;
     bool lastPitchRun = false;               // detector was fed last block (false->true edge resets it)
     // v0.14 rate fuse: >= 4 pitch retrigs within 2.5 s means the input is a
     // held chord whose balance keeps re-arming the gate - block further pitch

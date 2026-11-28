@@ -151,7 +151,7 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
     {
         if (applyingPreset)
             return;
-        const int kNum = processorRef.getPresetManager().getPresetNames().size();
+        const int kNum = processorRef.getPresetManager().getNumPresets();
         const int idx = (processorRef.getPresetManager().getCurrentPreset() + delta + kNum) % kNum;
         applyingPreset = true;  // replaceState re-enters via the attachment
         processorRef.getPresetManager().applyPreset (idx);
@@ -374,12 +374,19 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
     // Row 2: FILTER
     // v0.20: the "Off" entry is gone - the filter has its own on switch in the
     // title row. Item ids 2..4 map to the parameter indices 1..3 (LP/HP/BP).
+    // v0.20.1: written MANUALLY (applyFilterTypeSelection / syncFilterType).
+    // The stock ComboBoxAttachment maps by item INDEX over (numItems - 1), so
+    // with "Off" missing from the box it ran out of step with the 4-choice
+    // parameter: "LowPass" selected parameter 0 (= Off, the filter silently
+    // bypassed) and every LP preset displayed "HighPass".
     filterTypeBox.addItem ("LowPass", 2);
     filterTypeBox.addItem ("HighPass", 3);
     filterTypeBox.addItem ("BandPass", 4);
+    filterTypeBox.onChange = [this] { applyFilterTypeSelection(); };
     canvas.addAndMakeVisible (filterTypeBox);
     filterOnButton.getProperties().set ("trLed", 1);
     canvas.addAndMakeVisible (filterOnButton);
+    filterTypeBox.setTextWhenNothingSelected ("Off (legacy)");
 
     canvas.addAndMakeVisible (filterFreqKnob);
     filterFreqKnob.attach (processorRef.apvts, tr::ids::filterFreq);
@@ -412,16 +419,33 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
 
     // Attachments last. Knob parameters are already bound inside Knob::attach()
     // (SliderAttachment on the wrapped slider); only combos and bare buttons
-    // need external attachments here. followBox and chordBox are written
-    // manually - see applyChordSourceSelection / applyChordSelection.
-    // v0.20: the key NOTE/SIGN combos are manual (the pair maps onto the
+    // need external attachments here. followBox, chordBox and filterTypeBox are
+    // written manually - see applyChordSourceSelection / applyChordSelection /
+    // applyFilterTypeSelection.
+    // v0.20: the key NOTE/SIGN combos are manual too (the pair maps onto the
     // chromatic root parameter, see syncKeyFromUi / syncKeyUI).
     targetAttachment     = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (processorRef.apvts, tr::ids::target,     targetBox);
     scaleAttachment      = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (processorRef.apvts, tr::ids::scale,      scaleBox);
     syncAttachment       = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (processorRef.apvts, tr::ids::sync,       syncBox);
     rateAttachment       = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (processorRef.apvts, tr::ids::rate,       rateBox);
-    filterTypeAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (processorRef.apvts, tr::ids::filterType, filterTypeBox);
-    filterOnAttachment   = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>   (processorRef.apvts, tr::ids::filterOn,   filterOnButton);
+    if (auto* parameter = processorRef.apvts.getParameter (tr::ids::filterOn))
+    {
+        // Only an actual click can choose LP for a legacy Off type.
+        // Automation and state restore update the LED without invoking onClick.
+        filterOnAttachment = std::make_unique<juce::ParameterAttachment> (*parameter,
+            [this] (float value) { filterOnButton.setToggleState (value >= 0.5f, juce::dontSendNotification); });
+        filterOnButton.onClick = [this]
+        {
+            const bool enabled = filterOnButton.getToggleState();
+            if (enabled && processorRef.apvts.getRawParameterValue (tr::ids::filterType)->load() == 0.0f)
+            {
+                filterTypeBox.setSelectedId (2, juce::dontSendNotification);
+                applyFilterTypeSelection();
+            }
+            filterOnAttachment->setValueAsCompleteGesture (enabled ? 1.0f : 0.0f);
+        };
+        filterOnAttachment->sendInitialUpdate();
+    }
     allOctAttachment     = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>   (processorRef.apvts, tr::ids::allOct,     allOctButton);
     harmSpreadAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>   (processorRef.apvts, tr::ids::harmSpread, harmSpreadButton);
     autoGainAttachment   = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>   (processorRef.apvts, tr::ids::autoGain,   autoGainButton);
@@ -453,6 +477,8 @@ TonalResonatorAudioProcessorEditor::TonalResonatorAudioProcessorEditor (TonalRes
     updateNotesEnableState();
     syncChordSource();
     syncChordTemplate();
+    syncFilterType();
+    syncKeyUI();   // show the saved key at once (the first timer tick is 33 ms away)
 
     startTimerHz (30);
     setSize (windowW, windowH);
@@ -537,27 +563,35 @@ void TonalResonatorAudioProcessorEditor::syncKeyUI()
     static constexpr int letterPc[7] = { 0, 2, 4, 5, 7, 9, 11 };
     const int pc  = juce::jlimit (0, 11, juce::roundToInt (
         processorRef.apvts.getRawParameterValue (tr::ids::root)->load (std::memory_order_relaxed)));
-    int sign = juce::jlimit (0, 2, juce::roundToInt (
+    const int sign = juce::jlimit (0, 2, juce::roundToInt (
         processorRef.apvts.getRawParameterValue (tr::ids::keyAccidental)->load (std::memory_order_relaxed)));
     const bool black = pc == 1 || pc == 3 || pc == 6 || pc == 8 || pc == 10;
+    // This is a display choice. Only explicit UI edits write parameters.
+    int shown = sign;
     if (! black)
-        sign = 0;                                   // a natural key carries no sign
+        shown = 0;                                   // a natural key carries no sign
+    else if (sign == 0)
+    {
+        // v0.20.1: Auto on a black key - the root still needs an accidental.
+        // Show the conventional spelling of this key (the same rule the
+        // chord-note names follow) instead of a bare natural: the old code
+        // displayed "C" for a C# root, which is how every pre-v0.20 state and
+        // any Key automation arrives here.
+        const int chordIdx = chordParam != nullptr
+            ? juce::jlimit (0, tr::kNumChords - 1, juce::roundToInt (chordParam->load (std::memory_order_relaxed)))
+            : 0;
+        shown = tr::keyPrefersFlatsForChord (pc, tr::kChords[chordIdx].semitones[1] <= 3) ? 2 : 1;
+    }
     int letter = -1;
-    const int want = black ? (sign == 2 ? (pc + 1) % 12 : pc - 1) : pc;
+    const int want = black ? (shown == 2 ? (pc + 1) % 12 : pc - 1) : pc;
     for (int i = 0; i < 7; ++i)
         if (letterPc[i] == want) { letter = i; break; }
-    if (letter < 0) { letter = 0; sign = 1; }       // defensive fallback
+    if (letter < 0) { letter = 0; shown = 1; }       // defensive fallback
 
-    if (auto* p = processorRef.apvts.getParameter (tr::ids::keyAccidental))
-    {
-        const int cur = juce::jlimit (0, 2, juce::roundToInt (p->getValue() * 2.0f));
-        if (cur != sign)
-            p->setValueNotifyingHost (p->getNormalisableRange().convertTo0to1 ((float) sign));
-    }
     if (keyBox.getSelectedId() != letter + 1)
         keyBox.setSelectedId (letter + 1, juce::dontSendNotification);
-    if (keySpellBox.getSelectedId() != sign + 1)
-        keySpellBox.setSelectedId (sign + 1, juce::dontSendNotification);
+    if (keySpellBox.getSelectedId() != shown + 1)
+        keySpellBox.setSelectedId (shown + 1, juce::dontSendNotification);
 }
 
 //==============================================================================
@@ -612,6 +646,36 @@ void TonalResonatorAudioProcessorEditor::syncChordTemplate()
                                   juce::roundToInt (chordParam->load (std::memory_order_relaxed)));
     if (chordBox.getSelectedItemIndex() != idx)
         chordBox.setSelectedItemIndex (idx, juce::dontSendNotification);
+}
+
+//==============================================================================
+void TonalResonatorAudioProcessorEditor::applyFilterTypeSelection()
+{
+    // Combo item id == parameter index + 1 (ids 2..4 = LP / HP / BP). Index 0
+    // ("Off", pre-v0.20) has no menu entry: the filter has its own switch.
+    if (auto* param = processorRef.apvts.getParameter (tr::ids::filterType))
+    {
+        const int idx = juce::jlimit (1, 3, filterTypeBox.getSelectedId() - 1);
+        param->beginChangeGesture();
+        param->setValueNotifyingHost (param->convertTo0to1 ((float) idx));
+        param->endChangeGesture();
+    }
+}
+
+void TonalResonatorAudioProcessorEditor::syncFilterType()
+{
+    // Mirror the raw parameter (presets / automation may move it). Index 0 is
+    // the legacy "Off" value: nothing is selected then (the switch is off).
+    // The popup is left alone while the user is picking.
+    if (filterTypeBox.isPopupActive())
+        return;
+    if (auto* raw = processorRef.apvts.getRawParameterValue (tr::ids::filterType))
+    {
+        const int idx = juce::jlimit (0, 3, juce::roundToInt (raw->load (std::memory_order_relaxed)));
+        const int wantedId = idx > 0 ? idx + 1 : 0;
+        if (filterTypeBox.getSelectedId() != wantedId)
+            filterTypeBox.setSelectedId (wantedId, juce::dontSendNotification);
+    }
 }
 
 void TonalResonatorAudioProcessorEditor::applySyncEnableState()
@@ -831,6 +895,7 @@ void TonalResonatorAudioProcessorEditor::timerCallback()
     updateNotesEnableState();
     syncChordSource();
     syncChordTemplate();
+    syncFilterType();
     syncPresetSelection();
     syncKeyUI();
 }

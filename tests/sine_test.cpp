@@ -38,6 +38,13 @@
 // excess stays) and the clean-change retrig rule (case T: a confirmed pc
 // change only fires the Note retrig when the previous lock held >= 0.4 s, so
 // held chords cannot machine-gun the envelope).
+// v0.20.1 (code review, case RV): the fixes get permanent guards - factory
+// presets as complete states with the tone filter engaged, the pre-v0.20 state
+// migration (filterOn), oversized blocks, bit-identical mono/stereo paths
+// (residual smoother), degenerate prepareToPlay arguments - plus processor
+// coverage that did not exist before: tone filter LP/HP/BP, auto gain, the mix
+// dry line, the sidechain bus, 44.1/96/192 kHz and other block sizes, a NaN
+// playhead, harmony churn and a full state roundtrip.
 // Built standalone with cl + JUCE sources; NOT part of the plugin CMake.
 
 #include <algorithm>
@@ -45,6 +52,7 @@
 #include <chrono>
 #include <cstdio>
 #include <limits>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -55,6 +63,14 @@
 #include "../Source/DSP/PitchFollow.h"
 #include "../Source/DSP/ResonatorEngine.h"
 #include "../Source/DSP/Squash.h"
+
+// The plugin's generated BinaryData (CMake test target) or the offline stub
+// (build_and_run.cmd): case RV skips the factory-preset checks on the stub.
+#if RESOTONIC_TEST_REAL_PRESETS
+ #include <BinaryData.h>
+#else
+ #include "BinaryData.h"
+#endif
 
 using namespace tr;
 
@@ -177,6 +193,80 @@ double periodicity (const std::vector<float>& v, int from, int to, int lag)
     return num / juce::jmax (1e-9, den);
 }
 
+// v0.20.1 review pack: push `seconds` of a sine through a prepared processor
+// (fresh blocks, no MIDI) and measure channel 0 after `skipSeconds`
+struct RunStats
+{
+    double rms    = 0.0;
+    float  peak   = 0.0f;
+    bool   finite = true;
+};
+
+RunStats runTone (TonalResonatorAudioProcessor& p, double hz, double fs, int block,
+                  int channels, double seconds, double skipSeconds, float amp = kAmp)
+{
+    RunStats s;
+    const int n = (int) (seconds * fs);
+    juce::AudioBuffer<float> buf (channels, block);
+    juce::MidiBuffer midi;
+    double sum = 0.0;
+    int counted = 0;
+    for (int start = 0; start < n; start += block)
+    {
+        for (int i = 0; i < block; ++i)
+            for (int ch = 0; ch < channels; ++ch)
+                buf.getWritePointer (ch)[i] = (float) (amp * std::sin (
+                    juce::MathConstants<double>::twoPi * hz * (double) (start + i) / fs));
+        p.processBlock (buf, midi);
+        for (int i = 0; i < block; ++i)
+        {
+            const float v = buf.getReadPointer (0)[i];
+            s.finite = s.finite && std::isfinite (v);
+            s.peak = juce::jmax (s.peak, std::abs (v));
+            if ((double) (start + i) >= skipSeconds * fs)
+            {
+                sum += (double) v * (double) v;
+                ++counted;
+            }
+        }
+    }
+    s.rms = std::sqrt (sum / (double) juce::jmax (1, counted));
+    return s;
+}
+
+// max |out - input delayed by the reported latency| over the LAST
+// `tailSeconds` of the run (channel 0): 0 = the processor is bit-exact
+// transparent. 1e9 marks a non-finite output.
+float transparencyError (TonalResonatorAudioProcessor& p, double hz, double fs, int block,
+                         int channels, double seconds, double tailSeconds, float amp = kAmp)
+{
+    const int latency = p.getLatencySamples();
+    const int n = (int) (seconds * fs);
+    juce::AudioBuffer<float> buf (channels, block);
+    juce::MidiBuffer midi;
+    float maxDiff = 0.0f;
+    for (int start = 0; start < n; start += block)
+    {
+        for (int i = 0; i < block; ++i)
+            for (int ch = 0; ch < channels; ++ch)
+                buf.getWritePointer (ch)[i] = (float) (amp * std::sin (
+                    juce::MathConstants<double>::twoPi * hz * (double) (start + i) / fs));
+        p.processBlock (buf, midi);
+        for (int i = 0; i < block && start + i < n; ++i)
+        {
+            const int src = start + i - latency;
+            if (src < 0 || (double) (start + i) < (seconds - tailSeconds) * fs)
+                continue;
+            const float v = buf.getReadPointer (0)[i];
+            if (! std::isfinite (v))
+                return 1.0e9f;
+            maxDiff = juce::jmax (maxDiff, std::abs (v
+                - (float) (amp * std::sin (juce::MathConstants<double>::twoPi * hz * (double) src / fs))));
+        }
+    }
+    return maxDiff;
+}
+
 } // namespace
 
 int main()
@@ -188,7 +278,7 @@ int main()
     const auto input1s = makeSine (48000);
     const auto input2s = makeSine (96000);
 
-    std::printf ("Resotonic v0.15 offline sine test (fs=%.0f, block=%d, sine %.0f Hz amp %.2f)\n",
+    std::printf ("Resotonic offline sine test (fs=%.0f, block=%d, sine %.0f Hz amp %.2f)\n",
                  kFs, kBlock, kSineHz, kAmp);
 
     // --- case A: bypass transparency (drive 0, squash 0 -> w == 0) ---
@@ -735,24 +825,34 @@ int main()
                     "before=" + std::to_string (idleBefore) + ", after=" + std::to_string (idleAfter));
         }
 
-        // v0.8 migration kept in v0.9: a state carrying the legacy chord=9
-        // ("Scale" chord type) must load as chord=0; a normal state passes
-        // through untouched (roundtrip through the real processor)
+        // v0.8 migration, legacy states only since 0.20.1: chord index 9 was
+        // the old "Scale" chord type and loaded as chord 0; since v0.18 index
+        // 9 is a real chord (Dim7), so the remap must fire only for states
+        // saved before v0.9 (no "version" attribute / version < 0.9)
         {
             auto setIdx = [] (TonalResonatorAudioProcessor& p, const char* id, float rawIndex)
             {
                 if (auto* par = p.apvts.getParameter (id))
                     par->setValueNotifyingHost (par->getNormalisableRange().convertTo0to1 (rawIndex));
             };
+            auto legacyChordState = [] (int chordIdx)
+            {
+                juce::XmlElement xml ("PARAMS");
+                // no "version" attribute: a pre-v0.9 state
+                auto* t = xml.createNewChildElement ("PARAM");
+                t->setAttribute ("id", "chord");
+                t->setAttribute ("value", chordIdx);
+                juce::MemoryBlock mb;
+                TonalResonatorAudioProcessor::copyXmlToBinary (xml, mb);
+                return mb;
+            };
 
             TonalResonatorAudioProcessor procM;
             procM.prepareToPlay (kFs, kBlock);
-            setIdx (procM, "chord", 9.0f);           // legacy "Scale" choice (still in range)
-            juce::MemoryBlock mb;
-            procM.getStateInformation (mb);          // state now carries chord=9
+            auto mb = legacyChordState (9);          // legacy "Scale" choice
             procM.setStateInformation (mb.getData(), (int) mb.getSize());
             const float chordM = procM.apvts.getRawParameterValue ("chord")->load();
-            report ("migration: legacy chord 9 -> chord 0",
+            report ("migration: legacy chord 9 (pre-v0.9 state) -> chord 0",
                     chordM == 0.0f,
                     "chord=" + num (chordM, 4));
 
@@ -766,6 +866,17 @@ int main()
             report ("migration: chord 7 state loads unchanged",
                     chordM2 == 7.0f,
                     "chord=" + num (chordM2, 4));
+
+            TonalResonatorAudioProcessor procM3;
+            procM3.prepareToPlay (kFs, kBlock);
+            setIdx (procM3, "chord", 9.0f);          // v0.18+: index 9 is Dim7
+            juce::MemoryBlock mb3;
+            procM3.getStateInformation (mb3);        // carries "version" = 0.20.1
+            procM3.setStateInformation (mb3.getData(), (int) mb3.getSize());
+            const float chordM3 = procM3.apvts.getRawParameterValue ("chord")->load();
+            report ("migration: current state keeps chord 9 (Dim7 is real now)",
+                    chordM3 == 9.0f,
+                    "chord=" + num (chordM3, 4));
         }
 
         report ("no NaN in processor output", ! hasNaN (std::vector<float> (
@@ -1834,11 +1945,6 @@ int main()
         setParam ("follow", 0.0f);
         setParam ("squashTrigPitch", 1.0f);   // Pitch mode under test
 
-        PitchFollowEngine dbgPf;   // TEMP v0.14: engine replica diagnostics
-        dbgPf.prepare (kFs, kBlock);
-        std::vector<float> monoScratch ((size_t) kBlock);
-        int dbgLastPc = -1;
-
         const double noteHz[3] = { 220.0, 262.0, 294.0 };
         const int noteLen = 33600;      // 0.7 s per note
         const int fadeLen = 1440;       // 30 ms crossfade, constant peak
@@ -1867,17 +1973,6 @@ int main()
                     }
                     buf.getWritePointer (0)[i] = a;
                     buf.getWritePointer (1)[i] = a;
-                    monoScratch[(size_t) i] = a;   // TEMP: engine replica input
-                }
-                dbgPf.process (monoScratch.data(), chunk);   // TEMP
-                const int pcNow = dbgPf.getPitchClass();
-                if (pcNow != dbgLastPc)
-                {
-                    std::printf ("    [pc] %7.1f ms pc=%d clean=%d ambig=%.3f polyHigh=%.3f\n",
-                                 (double) absSample / kFs * 1000.0, pcNow,
-                                 (int) dbgPf.getChangeIsClean(), dbgPf.getAmbiguity(),
-                                 dbgPf.getPolyHighSec());
-                    dbgLastPc = pcNow;
                 }
                 absSample += chunk;
                 proc.processBlock (buf, midi);
@@ -1970,12 +2065,12 @@ int main()
             squash.setParams (6.0f, 18.0f, 1.0f, 0.0f, 0.0f, /*sync=*/ 1, /*rate=*/ 2,   // BPM, 1/1
                               10.0f, 50.0f, /*on=*/ true);
             juce::AudioBuffer<float> buf (1, 4097);
-            const int beat = kFs / 2;                      // 1 beat at 120 BPM = 24000 samples
+            const int beat = (int) (kFs / 2);           // 1 beat at 120 BPM = 24000 samples
             const int period = 4 * beat;                   // "1/1" = 1 whole note = 4 beats (kRateBeats[2])
             const int total = 3 * period;                  // boundaries at 96000 and 192000
             std::vector<float> tone ((size_t) total);
             for (int i = 0; i < total; ++i)
-                tone[(size_t) i] = 0.3f * std::sin (juce::MathConstants<double>::twoPi * 220.0 * i / kFs);
+                tone[(size_t) i] = (float) (0.3 * std::sin (juce::MathConstants<double>::twoPi * 220.0 * i / kFs));
             int count = 0;
             long long prevIdx = -1;
             bool monotonic = true;
@@ -2020,8 +2115,8 @@ int main()
             {
                 for (int ch = 0; ch < 2; ++ch)
                     for (int i = 0; i < kBlock; ++i)
-                        buf.getWritePointer (ch)[i] =
-                            0.3f * std::sin (juce::MathConstants<double>::twoPi * 220.0 * (b * kBlock + i) / kFs);
+                        buf.getWritePointer (ch)[i] = (float) (0.3 * std::sin (
+                            juce::MathConstants<double>::twoPi * 220.0 * (b * kBlock + i) / kFs));
                 proc.processBlock (buf, midi);
                 for (int ch = 0; ch < 2 && ! hadNaN; ++ch)
                 {
@@ -2039,7 +2134,7 @@ int main()
         {
             PitchFollowEngine pf;
             pf.prepare (kFs, kBlock);
-            std::vector<float> dc ((size_t) 2 * kFs, 0.05f);
+            std::vector<float> dc ((size_t) (2.0 * kFs), 0.05f);
             pf.process (dc.data(), (int) dc.size());
             report ("DC input: pitch follower never locks", pf.getPitchClass() < 0,
                     "pc=" + std::to_string (pf.getPitchClass()));
@@ -2212,15 +2307,625 @@ int main()
         }
         report ("note spelling: 12 roots x major/minor sweep", sweepOk,
                 sweepOk ? "24 spellings verified" : sweepDetail);
+    }
 
-        // probe: the exact inputs/outputs the hardcoded table assumed
-        std::string probe = "kChords[0]=" + std::string (tr::kChords[0].name)
-            + " sem1=" + std::to_string ((int) tr::kChords[0].semitones[1])
-            + " | kChords[1]=" + std::string (tr::kChords[1].name)
-            + " sem1=" + std::to_string ((int) tr::kChords[1].semitones[1])
-            + " | spellNote(0,true,2,3)=" + tr::spellNote (0, true, 2, 3).toStdString()
-            + " | spellNote(1,false,2,5)=" + tr::spellNote (1, false, 2, 5).toStdString();
-        report ("probe", true, probe);
+    // --- case RV: review regression pack (v0.20.1). Every fix from the v0.20
+    // code review gets a permanent guard, plus processor paths that had no
+    // coverage before (tone filter, auto gain, mix dry line, sidechain bus,
+    // other sample rates / block sizes, NaN playhead, harmony churn, state
+    // roundtrip). ---
+    {
+        std::printf ("\nCase RV: review regression pack (v0.20.1)\n");
+
+        // a setter that FAILS on an unknown id - the older cases' setters skip
+        // silently, which can hollow out a check on a typo
+        auto setRaw = [] (TonalResonatorAudioProcessor& p, const char* id, float rawValue)
+        {
+            if (auto* par = p.apvts.getParameter (id))
+                par->setValueNotifyingHost (par->getNormalisableRange().convertTo0to1 (rawValue));
+            else
+                report ("setRaw: parameter id exists", false, std::string ("unknown id ") + id);
+        };
+        auto rawOf = [] (TonalResonatorAudioProcessor& p, const char* id) -> float
+        {
+            auto* a = p.apvts.getRawParameterValue (id);
+            return a != nullptr ? a->load() : std::numeric_limits<float>::quiet_NaN();
+        };
+        // the processor's own binary state <-> XML
+        auto stateXml = [] (TonalResonatorAudioProcessor& p) -> std::unique_ptr<juce::XmlElement>
+        {
+            juce::MemoryBlock mb;
+            p.getStateInformation (mb);
+            return std::unique_ptr<juce::XmlElement> (
+                TonalResonatorAudioProcessor::getXmlFromBinary (mb.getData(), (int) mb.getSize()));
+        };
+        const double toneRms = kAmp / std::sqrt (2.0);
+        const double c3Hz = tr::midiToFreq (48.0);   // a tone ON the root band
+
+        // RV1: legacy state migration - a pre-v0.20 state selects the filter
+        // by its type only (no "filterOn" parameter existed) and must load
+        // with the filter engaged; an explicit filterOn = 0 is respected.
+        {
+            auto legacyState = [] (int filterType)
+            {
+                juce::XmlElement xml ("PARAMS");
+                xml.setAttribute ("version", "0.19.0");
+                auto* t = xml.createNewChildElement ("PARAM");
+                t->setAttribute ("id", "filterType");
+                t->setAttribute ("value", filterType);
+                auto* f = xml.createNewChildElement ("PARAM");
+                f->setAttribute ("id", "filterFreq");
+                f->setAttribute ("value", 2000);
+                juce::MemoryBlock mb;
+                TonalResonatorAudioProcessor::copyXmlToBinary (xml, mb);
+                return mb;
+            };
+            float on = -1.0f, off = -1.0f, kept = -1.0f;
+            RunStats cut;
+            {
+                TonalResonatorAudioProcessor proc;
+                proc.prepareToPlay (kFs, kBlock);
+                auto mb = legacyState (2);                    // HP 2 kHz, no filterOn
+                proc.setStateInformation (mb.getData(), (int) mb.getSize());
+                on = rawOf (proc, "filterOn");
+                cut = runTone (proc, 100.0, kFs, kBlock, 2, 0.6, 0.3);   // far below the cut-off
+            }
+            {
+                TonalResonatorAudioProcessor proc;
+                proc.prepareToPlay (kFs, kBlock);
+                auto mb = legacyState (0);                    // the filter was Off
+                proc.setStateInformation (mb.getData(), (int) mb.getSize());
+                off = rawOf (proc, "filterOn");
+            }
+            {
+                TonalResonatorAudioProcessor proc;
+                proc.prepareToPlay (kFs, kBlock);
+                auto mb = legacyState (2);
+                proc.setStateInformation (mb.getData(), (int) mb.getSize());
+                setRaw (proc, "filterOn", 0.0f);             // switched off on purpose, saved by v0.20
+                juce::MemoryBlock saved;
+                proc.getStateInformation (saved);
+                TonalResonatorAudioProcessor proc2;
+                proc2.prepareToPlay (kFs, kBlock);
+                proc2.setStateInformation (saved.getData(), (int) saved.getSize());
+                kept = rawOf (proc2, "filterOn");
+            }
+            report ("legacy HP state (no filterOn) loads with the filter ON, 100 Hz cut",
+                    on == 1.0f && cut.finite && cut.rms < 0.1 * toneRms,
+                    "filterOn=" + num (on, 2) + " rms=" + num (cut.rms, 4) + " (in " + num (toneRms, 4) + ")");
+            report ("legacy Off state stays Off", off == 0.0f, "filterOn=" + num (off, 2));
+            report ("v0.20 state with filterOn = 0 is not migrated", kept == 0.0f,
+                    "filterOn=" + num (kept, 2));
+        }
+
+        // RV2: the factory presets are complete states - every parameter of
+        // the layout present, filterOn consistent with filterType, and a
+        // filter preset really engages its filter (the v0.20.0 files carried
+        // no filterOn, so 11 presets loaded with the filter bypassed)
+        {
+            int size = 0;
+            if (BinaryData::getNamedResource ("AirHP_xml", size) == nullptr)
+            {
+                std::printf ("    [skip] factory presets are not linked into this build (BinaryData stub)\n");
+            }
+            else
+            {
+                TonalResonatorAudioProcessor proc;
+                proc.prepareToPlay (kFs, kBlock);
+                auto& pm = proc.getPresetManager();
+                const int numParams = (int) proc.getParameters().size();
+                int incomplete = 0, filterMismatch = 0, notApplied = 0, activeFilters = 0;
+                std::string detail;
+                for (int i = 0; i < tr::PresetManager::kNumPresets; ++i)
+                {
+                    pm.applyPreset (i);
+                    if (pm.getCurrentPreset() != i)
+                        ++notApplied;
+                    auto xml = stateXml (proc);
+                    int n = 0, filterType = -1, filterOn = -1;
+                    if (xml != nullptr)
+                        for (auto* e = xml->getFirstChildElement(); e != nullptr; e = e->getNextElement())
+                            if (e->hasTagName ("PARAM"))
+                            {
+                                ++n;
+                                if (e->compareAttribute ("id", "filterType")) filterType = e->getIntAttribute ("value", -1);
+                                if (e->compareAttribute ("id", "filterOn"))   filterOn = e->getIntAttribute ("value", -1);
+                            }
+                    if (n != numParams) { ++incomplete; detail += " " + std::to_string (i) + ":" + std::to_string (n); }
+                    activeFilters += filterOn == 1 ? 1 : 0;
+                    if (filterType < 1 || filterType > 3 || (filterOn != 0 && filterOn != 1)) ++filterMismatch;
+                }
+                report ("40 presets: complete, 11 active filters, all applied",
+                        incomplete == 0 && filterMismatch == 0 && notApplied == 0 && activeFilters == 11,
+                        "params=" + std::to_string (numParams) + " incomplete=" + std::to_string (incomplete)
+                            + " filterMismatch=" + std::to_string (filterMismatch)
+                            + " notApplied=" + std::to_string (notApplied) + detail);
+
+                const int airIdx = pm.getPresetNames().indexOf ("Air HP");
+                pm.applyPreset (airIdx);
+                setRaw (proc, "mix", 100.0f);
+                const auto withFilter = runTone (proc, 100.0, kFs, kBlock, 2, 0.8, 0.4);
+                setRaw (proc, "filterOn", 0.0f);
+                const auto noFilter = runTone (proc, 100.0, kFs, kBlock, 2, 0.8, 0.4);
+                report ("preset 'Air HP' engages its high-pass (100 Hz down > 10 dB)",
+                        airIdx >= 0 && withFilter.finite && noFilter.rms > 1.0e-4
+                            && withFilter.rms < noFilter.rms * 0.3,
+                        "rms on=" + num (withFilter.rms, 5) + " off=" + num (noFilter.rms, 4));
+            }
+        }
+
+        // RV3: process the whole oversized block, discarding invalid input samples.
+        {
+            TonalResonatorAudioProcessor proc;
+            proc.prepareToPlay (kFs, kBlock);                 // 512 announced
+            const int big = 4 * kBlock;
+            juce::AudioBuffer<float> buf (2, big);
+            const auto input = makeSine (big);
+            for (int ch = 0; ch < 2; ++ch)
+            {
+                std::copy (input.begin(), input.end(), buf.getWritePointer (ch));
+                buf.getWritePointer (ch)[kBlock + 3] = std::numeric_limits<float>::quiet_NaN();
+            }
+            juce::MidiBuffer midi;
+            proc.processBlock (buf, midi);
+            const int latency = proc.getLatencySamples();
+            float maxDiff = 0.0f;
+            for (int ch = 0; ch < 2; ++ch)
+                for (int i = latency; i < big; ++i)
+                {
+                    const int source = i - latency;
+                    const float expected = source == kBlock + 3 ? 0.0f : input[(size_t) source];
+                    const float sample = buf.getSample (ch, i);
+                    const float error = std::isfinite (sample) ? std::abs (sample - expected) : 1.0e9f;
+                    maxDiff = juce::jmax (maxDiff, error);
+                }
+            report ("oversized block: full output rendered, isolated NaN becomes zero",
+                    maxDiff == 0.0f, "maxDiff=" + num (maxDiff, 3) + " latency=" + std::to_string (latency));
+        }
+
+        // RV4: identical input must give a bit-identical channel-0 signal in
+        // mono and in stereo. The residual smoother used to advance once per
+        // CHANNEL, so a stereo block converged twice as fast as a mono one.
+        {
+            auto trace = [] (int channels)
+            {
+                TonalResonatorAudioProcessor proc;
+                if (channels == 1)
+                {
+                    auto layout = proc.getBusesLayout();
+                    layout.inputBuses.set (0, juce::AudioChannelSet::mono());
+                    layout.outputBuses.set (0, juce::AudioChannelSet::mono());
+                    if (! proc.setBusesLayout (layout))
+                    {
+                        report ("mono fixture layout", false, "mono is unsupported");
+                        return std::vector<float>();
+                    }
+                }
+                proc.prepareToPlay (kFs, kBlock);
+                auto set = [&proc] (const char* id, float v)
+                {
+                    if (auto* p = proc.apvts.getParameter (id))
+                        p->setValueNotifyingHost (p->getNormalisableRange().convertTo0to1 (v));
+                };
+                set ("gainRoot", 12.0f);
+                set ("gainThird", 9.0f);
+                set ("overtones", 6.0f);
+                set ("residual", 100.0f);
+                std::vector<float> out;
+                juce::AudioBuffer<float> buf (channels, kBlock);
+                juce::MidiBuffer midi;
+                for (int b = 0; b < 30; ++b)
+                {
+                    if (b == 10) set ("residual", 20.0f);    // ramp while the bands ring
+                    for (int i = 0; i < kBlock; ++i)
+                    {
+                        const float v = (float) (kAmp * std::sin (
+                            juce::MathConstants<double>::twoPi * kSineHz * (double) (b * kBlock + i) / kFs));
+                        for (int ch = 0; ch < channels; ++ch)
+                            buf.getWritePointer (ch)[i] = v;
+                    }
+                    proc.processBlock (buf, midi);
+                    out.insert (out.end(), buf.getReadPointer (0), buf.getReadPointer (0) + kBlock);
+                }
+                return out;
+            };
+            const auto mono = trace (1);
+            const auto stereo = trace (2);
+            float maxDiff = 0.0f;
+            for (size_t i = 0; i < mono.size(); ++i)
+                maxDiff = juce::jmax (maxDiff, std::abs (mono[i] - stereo[i]));
+            report ("mono and stereo paths are bit-identical for identical input (residual ramp)",
+                    ! mono.empty() && mono.size() == stereo.size() && maxDiff == 0.0f,
+                    "maxDiff=" + num (maxDiff, 6) + " over " + std::to_string (mono.size()) + " samples");
+        }
+
+        // RV5: other sample rates and block sizes through the WHOLE chain -
+        // the suite only ever ran 48 kHz / 512 before
+        {
+            int failures = 0;
+            std::string detail;
+            for (double fs : { 44100.0, 96000.0, 192000.0 })
+                for (int block : { 16, 1024 })
+                {
+                    TonalResonatorAudioProcessor proc;
+                    proc.prepareToPlay (fs, block);
+                    for (const char* id : { "crushOn", "squashOn", "allOct", "harmSpread", "autoGain", "filterOn" })
+                        setRaw (proc, id, 1.0f);
+                    setRaw (proc, "target", 2.0f);          // chromatic: all 120 bands
+                    setRaw (proc, "gainRoot", 12.0f);
+                    setRaw (proc, "overtones", 6.0f);
+                    setRaw (proc, "harmonics", 10.0f);
+                    setRaw (proc, "rolloff", 3.0f);
+                    setRaw (proc, "residual", 40.0f);
+                    setRaw (proc, "crushBits", 6.0f);
+                    setRaw (proc, "crushRate", 4000.0f);
+                    setRaw (proc, "crushMix", 80.0f);
+                    setRaw (proc, "crushPos", 1.0f);
+                    setRaw (proc, "filterType", 3.0f);
+                    setRaw (proc, "filterFreq", 3000.0f);
+                    setRaw (proc, "filterQ", 2.0f);
+                    setRaw (proc, "drive", 8.0f);
+                    setRaw (proc, "squash", 14.0f);
+                    setRaw (proc, "shape", 0.6f);
+                    setRaw (proc, "makeup", 3.0f);
+                    setRaw (proc, "bias", 0.2f);
+                    setRaw (proc, "sync", 1.0f);           // BPM, no playhead: free-running
+                    setRaw (proc, "mix", 70.0f);
+                    const auto s = runTone (proc, 220.0, fs, block, 2, 0.4, 0.2);
+                    const bool ok = s.finite && s.rms > 1.0e-4 && s.peak < 32.0f;
+                    if (! ok)
+                    {
+                        ++failures;
+                        detail += " " + std::to_string ((int) fs) + "/" + std::to_string (block)
+                                + ": rms=" + num (s.rms, 3) + " peak=" + num (s.peak, 2)
+                                + (s.finite ? "" : " NON-FINITE");
+                    }
+                }
+            report ("44.1/96/192 kHz x 16/1024 blocks, full chain: finite, sounding, bounded",
+                    failures == 0, failures == 0 ? "6 configurations clean" : detail);
+        }
+
+        // RV6: the tone filter had no coverage at all - LP / HP / BP through
+        // the real processor, measured against the same instance bypassed
+        {
+            struct FilterCase { int type; double freq; float q; double passHz; double stopHz; };
+            const FilterCase cases[] =
+            {
+                { 1, 300.0, 0.71f, 80.0, 6000.0 },     // LP: pass low, stop high
+                { 2, 2000.0, 0.71f, 6000.0, 200.0 },   // HP
+                { 3, 1000.0, 1.0f, 1000.0, 100.0 }     // BP: centre passes, far skirt stops
+            };
+            int failures = 0;
+            std::string detail;
+            for (const auto& c : cases)
+            {
+                TonalResonatorAudioProcessor proc;
+                proc.prepareToPlay (kFs, kBlock);
+                setRaw (proc, "filterType", (float) c.type);
+                setRaw (proc, "filterFreq", (float) c.freq);
+                setRaw (proc, "filterQ", c.q);
+                auto ratio = [&] (double hz)
+                {
+                    setRaw (proc, "filterOn", 0.0f);
+                    const auto off = runTone (proc, hz, kFs, kBlock, 2, 0.5, 0.25);
+                    setRaw (proc, "filterOn", 1.0f);
+                    const auto on = runTone (proc, hz, kFs, kBlock, 2, 0.5, 0.25);
+                    return on.rms / juce::jmax (1.0e-9, off.rms);
+                };
+                const double passR = ratio (c.passHz);
+                const double stopR = ratio (c.stopHz);
+                if (! (passR > 0.6 && stopR < 0.2))
+                {
+                    ++failures;
+                    detail += " type" + std::to_string (c.type) + ": pass=" + num (passR, 3)
+                            + " stop=" + num (stopR, 4);
+                }
+            }
+            report ("tone filter LP/HP/BP: pass band > -4 dB, stop band < -14 dB",
+                    failures == 0, failures == 0 ? "3 types verified" : detail);
+        }
+
+        // RV7: the global dry line - mix 0 % must be the untouched input
+        // delayed by the reported latency; 50 % must sit between dry and wet
+        {
+            TonalResonatorAudioProcessor proc;
+            proc.prepareToPlay (kFs, kBlock);
+            setRaw (proc, "gainRoot", 12.0f);
+            setRaw (proc, "overtones", 12.0f);
+            setRaw (proc, "harmonics", 10.0f);
+            setRaw (proc, "mix", 0.0f);
+            const float dryErr = transparencyError (proc, c3Hz, kFs, kBlock, 2, 0.4, 0.25);
+            setRaw (proc, "mix", 100.0f);
+            const auto wet = runTone (proc, c3Hz, kFs, kBlock, 2, 0.6, 0.3);
+            setRaw (proc, "mix", 50.0f);
+            const auto half = runTone (proc, c3Hz, kFs, kBlock, 2, 0.6, 0.3);
+            report ("mix 0 %: bit-exact dry, delayed by the reported latency",
+                    dryErr == 0.0f, "maxDiff=" + num (dryErr, 3));
+            report ("mix 50 %: between dry and wet",
+                    wet.finite && half.finite && wet.rms > toneRms * 1.5
+                        && half.rms > toneRms * 1.1 && half.rms < wet.rms * 0.9,
+                    "dry=" + num (toneRms, 3) + " half=" + num (half.rms, 3) + " wet=" + num (wet.rms, 3));
+        }
+
+        // RV8: auto gain trims the wet path towards the dry level
+        {
+            TonalResonatorAudioProcessor proc;
+            proc.prepareToPlay (kFs, kBlock);
+            setRaw (proc, "gainRoot", 18.0f);
+            setRaw (proc, "overtones", 12.0f);
+            setRaw (proc, "harmonics", 10.0f);
+            const auto off = runTone (proc, c3Hz, kFs, kBlock, 2, 1.0, 0.5);
+            setRaw (proc, "autoGain", 1.0f);
+            const auto on = runTone (proc, c3Hz, kFs, kBlock, 2, 2.5, 1.8);   // trim tau 0.5 s: settled
+            report ("auto gain: +18 dB wet loud by default, matched to the dry level when on",
+                    off.finite && on.finite && off.rms > toneRms * 2.0
+                        && on.rms > toneRms * 0.7 && on.rms < toneRms * 1.4,
+                    "dry=" + num (toneRms, 3) + " off=" + num (off.rms, 3) + " on=" + num (on.rms, 3));
+        }
+
+        // RV9: the optional sidechain bus - Follow = Audio must track the
+        // SIDECHAIN (E4), not the main input (A3), and the sidechain channels
+        // must never leak into the main output. The wet chain at transparent
+        // settings leaves only denormal-scale float residue (~1e-13), so the
+        // main-path check is a ~-180 dB guard; BIT-exactness is asserted on
+        // the dry path (case S: mix 0 %) instead.
+        {
+            TonalResonatorAudioProcessor proc;
+            juce::AudioProcessor::BusesLayout stereoPlusSide;
+            stereoPlusSide.inputBuses.add (juce::AudioChannelSet::stereo());
+            stereoPlusSide.inputBuses.add (juce::AudioChannelSet::stereo());
+            stereoPlusSide.outputBuses.add (juce::AudioChannelSet::stereo());
+            juce::AudioProcessor::BusesLayout monoPlusSide;
+            monoPlusSide.inputBuses.add (juce::AudioChannelSet::mono());
+            monoPlusSide.inputBuses.add (juce::AudioChannelSet::stereo());
+            monoPlusSide.outputBuses.add (juce::AudioChannelSet::mono());
+            const bool monoRejected = ! proc.setBusesLayout (monoPlusSide);   // sidechain must match the main bus
+            const bool accepted = proc.setBusesLayout (stereoPlusSide);
+            proc.prepareToPlay (kFs, kBlock);
+            setRaw (proc, "follow", 2.0f);
+
+            juce::AudioBuffer<float> buf (4, kBlock);
+            juce::MidiBuffer midi;
+            const int latency = proc.getLatencySamples();
+            float maxDiff = 0.0f;
+            bool finite = true;
+            const int total = (int) (1.2 * kFs);
+            for (int start = 0; start < total; start += kBlock)
+            {
+                for (int i = 0; i < kBlock; ++i)
+                {
+                    const double t = (double) (start + i) / kFs;
+                    const float main = (float) (kAmp * std::sin (juce::MathConstants<double>::twoPi * 220.0 * t));
+                    const float side = (float) (kAmp * std::sin (juce::MathConstants<double>::twoPi * 329.63 * t));
+                    buf.getWritePointer (0)[i] = main;
+                    buf.getWritePointer (1)[i] = main;
+                    buf.getWritePointer (2)[i] = side;
+                    buf.getWritePointer (3)[i] = side;
+                }
+                proc.processBlock (buf, midi);
+                for (int ch = 0; ch < 2; ++ch)
+                    for (int i = 0; i < kBlock; ++i)
+                    {
+                        const float v = buf.getReadPointer (ch)[i];
+                        finite = finite && std::isfinite (v);
+                        const int src = start + i - latency;
+                        if (src >= 0)
+                            maxDiff = juce::jmax (maxDiff, std::abs (v
+                                - (float) (kAmp * std::sin (juce::MathConstants<double>::twoPi * 220.0 * (double) src / kFs))));
+                    }
+            }
+            auto& fi = proc.getFollowInfo();
+            const int degree = fi.degree.load();
+            const int pc0 = fi.pc[0].load();
+            report ("sidechain bus: stereo+stereo accepted, mono+stereo rejected",
+                    monoRejected && accepted,
+                    "mono+stereo rejected=" + std::to_string ((int) monoRejected)
+                        + " stereo+stereo accepted=" + std::to_string ((int) accepted));
+            report ("Follow = Audio tracks the SIDECHAIN (E4 -> degree 2, pc 4); main output untouched",
+                    accepted && degree == 2 && pc0 == 4 && finite && maxDiff < 1.0e-9f,
+                    "degree=" + std::to_string (degree) + " pc0=" + std::to_string (pc0)
+                        + " mainDiff=" + num (maxDiff, 3));
+        }
+
+        // RV10: a host playhead with a NaN position (BPM sync) must not
+        // machine-gun the envelope: it is treated as "no playhead"
+        {
+            struct BadPlayhead : juce::AudioPlayHead
+            {
+                // JUCE 8: getCurrentPosition is a deprecated NON-virtual
+                // helper - a fake host overrides getPosition() (const) and
+                // fills PositionInfo instead
+                juce::Optional<PositionInfo> getPosition() const override
+                {
+                    PositionInfo info;
+                    // set (not unset): the processor's isfinite guard is what
+                    // must reject this, not the hasValue() check
+                    info.setBpm (std::numeric_limits<double>::quiet_NaN());
+                    info.setPpqPosition (std::numeric_limits<double>::quiet_NaN());
+                    return info;
+                }
+            } badHead;
+            TonalResonatorAudioProcessor proc;
+            proc.prepareToPlay (kFs, kBlock);
+            proc.setPlayHead (&badHead);
+            setRaw (proc, "sync", 1.0f);
+            setRaw (proc, "drive", 6.0f);
+            setRaw (proc, "squash", 18.0f);
+            setRaw (proc, "shape", 1.0f);
+            setRaw (proc, "rate", 8.0f);                   // 1/8 at the 120 BPM fallback: 0.25 s
+            juce::AudioBuffer<float> buf (2, kBlock);
+            juce::MidiBuffer midi;
+            float envMin = 1.0f;
+            bool finite = true;
+            int retrigs = 0;
+            bool armed = true;
+            for (int b = 0; b < 64; ++b)                   // 0.68 s
+            {
+                for (int i = 0; i < kBlock; ++i)
+                {
+                    const float v = (float) (kAmp * std::sin (
+                        juce::MathConstants<double>::twoPi * kSineHz * (double) (b * kBlock + i) / kFs));
+                    buf.getWritePointer (0)[i] = v;
+                    buf.getWritePointer (1)[i] = v;
+                }
+                proc.processBlock (buf, midi);
+                for (int i = 0; i < kBlock; ++i)
+                    finite = finite && std::isfinite (buf.getReadPointer (0)[i]);
+                const float env = proc.getSquashMeters().env.load (std::memory_order_relaxed);
+                if (b >= 8)
+                    envMin = juce::jmin (envMin, env);      // after the first swell
+                if (armed && env > 0.6f) { ++retrigs; armed = false; }
+                else if (! armed && env < 0.3f) armed = true;
+            }
+            report ("NaN playhead: treated as no playhead (free-running pump, finite output)",
+                    finite && retrigs >= 2 && envMin < 0.5f,
+                    "retrigs=" + std::to_string (retrigs) + " envMin=" + num (envMin, 3)
+                        + (finite ? "" : " NON-FINITE"));
+            proc.setPlayHead (nullptr);
+        }
+
+        // RV11: full state roundtrip - every parameter plus the UI theme
+        {
+            float restoredTheme = -2.0f, restoredAccent = -2.0f;
+            int mismatches = 0;
+            std::string detail;
+            {
+                TonalResonatorAudioProcessor proc;
+                const int numParams = (int) proc.getParameters().size();
+                for (int i = 0; i < numParams; ++i)
+                {
+                    auto* p = proc.getParameters()[i];
+                    p->setValueNotifyingHost (p->getValue() > 0.5f ? 0.25f : 0.75f);
+                }
+                proc.uiThemeLight.store (1);
+                proc.uiAccentIndex.store (5);
+                juce::MemoryBlock mb;
+                proc.getStateInformation (mb);
+                TonalResonatorAudioProcessor proc2;
+                proc2.setStateInformation (mb.getData(), (int) mb.getSize());
+                for (int i = 0; i < numParams; ++i)
+                {
+                    auto* p = proc.getParameters()[i];
+                    const float a = p->getValue();
+                    const float b = proc2.getParameters()[i]->getValue();
+                    // RangedAudioParameter snaps bools through the range when
+                    // the APVTS adapter flushes the state (0.75 -> 1.0): the
+                    // truth value is what must survive the roundtrip
+                    const bool ok = p->isBoolean()
+                        ? (a >= 0.5f) == (b >= 0.5f)
+                        : std::abs (a - b) <= 1.0e-6f;
+                    if (! ok)
+                    {
+                        ++mismatches;
+                        detail += " #" + std::to_string (i) + " ("
+                            + std::string (p->getName (32).toRawUTF8()) + "):"
+                            + num (a, 3) + "!=" + num (b, 3);
+                    }
+                }
+                restoredTheme = (float) proc2.uiThemeLight.load();
+                restoredAccent = (float) proc2.uiAccentIndex.load();
+                detail += " params=" + std::to_string (numParams);
+            }
+            report ("state roundtrip: every parameter + theme/accent restored",
+                    mismatches == 0 && restoredTheme == 1.0f && restoredAccent == 5.0f,
+                    "mismatches=" + std::to_string (mismatches) + " theme=" + num (restoredTheme, 0)
+                        + " accent=" + num (restoredAccent, 0) + detail);
+        }
+
+        // RV12: degenerate prepareToPlay arguments (zero rate / block size)
+        {
+            TonalResonatorAudioProcessor proc;
+            proc.prepareToPlay (0.0, 0);
+            const auto s = runTone (proc, kSineHz, kFs, kBlock, 2, 0.2, 0.05);
+            report ("prepareToPlay(0 Hz, 0 samples): stays alive, finite and transparent",
+                    s.finite && std::abs (s.rms - toneRms) < 0.01,
+                    "rms=" + num (s.rms, 4) + " (in " + num (toneRms, 4) + ")");
+        }
+
+        // RV13: harmony / layout churn - key, target, scale, octave, octave
+        // mode and harmonic spread change every block while the bands ring
+        {
+            TonalResonatorAudioProcessor proc;
+            proc.prepareToPlay (kFs, kBlock);
+            for (const char* id : { "gainRoot", "gainThird", "gainFifth", "gainSeventh" })
+                setRaw (proc, id, 15.0f);
+            setRaw (proc, "overtones", 6.0f);
+            setRaw (proc, "harmonics", 10.0f);
+            juce::AudioBuffer<float> buf (2, kBlock);
+            juce::MidiBuffer midi;
+            bool finite = true;
+            float peak = 0.0f;
+            for (int b = 0; b < 64; ++b)
+            {
+                setRaw (proc, "root", (float) (b % 12));
+                setRaw (proc, "target", (float) (b % 3));
+                setRaw (proc, "scale", (float) ((b * 5) % 15));
+                setRaw (proc, "octave", (float) (1 + (b / 3) % 6));
+                setRaw (proc, "chord", (float) ((b * 3) % 12));
+                setRaw (proc, "allOct", (b & 1) ? 1.0f : 0.0f);
+                setRaw (proc, "harmSpread", (b & 2) ? 1.0f : 0.0f);
+                setRaw (proc, "allOctThird", (b & 4) ? 1.0f : 0.0f);
+                setRaw (proc, "widthRoot", 0.25f + 0.1f * (float) (b % 38));
+                for (int i = 0; i < kBlock; ++i)
+                {
+                    const double t = (double) (b * kBlock + i) / kFs;
+                    const float v = (float) (0.3 * std::sin (juce::MathConstants<double>::twoPi * 220.0 * t)
+                                           + 0.2 * std::sin (juce::MathConstants<double>::twoPi * 1000.0 * t));
+                    buf.getWritePointer (0)[i] = v;
+                    buf.getWritePointer (1)[i] = v;
+                }
+                proc.processBlock (buf, midi);
+                for (int ch = 0; ch < 2; ++ch)
+                    for (int i = 0; i < kBlock; ++i)
+                    {
+                        const float v = buf.getReadPointer (ch)[i];
+                        finite = finite && std::isfinite (v);
+                        peak = juce::jmax (peak, std::abs (v));
+                    }
+            }
+            report ("key/target/scale/octave churn (64 blocks, +15 dB bands): finite and bounded",
+                    finite && peak < 64.0f,
+                    "peak=" + num (peak, 2) + (finite ? "" : " NON-FINITE"));
+        }
+
+        // RV14: leaving the bitcrush for a transparent setting must converge
+        // (bit-exact again shortly after), and the handover rides the
+        // SMOOTHED values - the stage must not hard-switch to clean on the
+        // very next sample after the target jump
+        {
+            float tailErr = -1.0f;
+            {
+                TonalResonatorAudioProcessor proc;
+                proc.prepareToPlay (kFs, kBlock);
+                setRaw (proc, "crushBits", 4.0f);
+                setRaw (proc, "crushRate", 2000.0f);
+                setRaw (proc, "crushMix", 100.0f);
+                const auto crushed = runTone (proc, kSineHz, kFs, kBlock, 2, 0.3, 0.2);
+                setRaw (proc, "crushBits", 16.0f);
+                setRaw (proc, "crushRate", 48000.0f);
+                tailErr = crushed.finite
+                    ? transparencyError (proc, kSineHz, kFs, kBlock, 2, 0.3, 0.2) : 1.0e9f;
+            }
+            bool softHandover = false;
+            {
+                BitCrushEngine crush;
+                crush.prepare (kFs, kBlock);
+                crush.setParams (4.0f, 2000.0f, 1.0f);
+                juce::AudioBuffer<float> buf (1, kBlock);
+                juce::FloatVectorOperations::fill (buf.getWritePointer (0), 0.3f, kBlock);
+                crush.process (buf);                        // the crush is running
+                crush.setParams (16.0f, 48000.0f, 1.0f);     // target jump to transparent
+                juce::AudioBuffer<float> one (1, 1);
+                one.getWritePointer (0)[0] = 0.3f;
+                crush.process (one);
+                softHandover = one.getReadPointer (0)[0] != 0.3f;   // still on the crushed path
+            }
+            report ("bitcrush -> 16 bit / 48 kHz: converges to bit-exact transparency",
+                    tailErr == 0.0f, "tailDiff=" + num (tailErr, 3));
+            report ("bitcrush transparency handover is smoothed (no hard switch)", softHandover,
+                    softHandover ? "first sample after the jump still crushed"
+                                 : "hard switch to clean");
+        }
     }
 
     std::printf ("\n%s (%d failure(s))\n", g_failures == 0 ? "ALL PASS" : "FAILURES PRESENT", g_failures);

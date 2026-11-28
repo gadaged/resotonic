@@ -1,0 +1,100 @@
+name: macOS release bundles
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing tag, such as v0.20.2. Leave blank for a build artifact.
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag || github.ref }}
+
+      - name: Check version
+        id: version
+        env:
+          REQUESTED_TAG: ${{ inputs.release_tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
+        run: |
+          version="$(tr -d '\r\n' < VERSION)"
+          if [[ -n "$REQUESTED_TAG" && "$REQUESTED_TAG" != "v$version" ]]; then
+            echo "::error::Tag $REQUESTED_TAG does not match VERSION $version"
+            exit 1
+          fi
+          echo "value=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Configure Universal build
+        run: |
+          cmake -S . -B build-macos -G Xcode \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
+            '-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64' \
+            -DRESOTONIC_COPY_PLUGIN=OFF -DBUILD_TESTING=ON
+
+      - name: Build and run CTest
+        run: |
+          cmake --build build-macos --config Release --parallel 3
+          ctest --test-dir build-macos -C Release --output-on-failure
+
+      - name: Verify and package bundles
+        env:
+          RESOTONIC_VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          artefacts="build-macos/Resotonic_artefacts/Release"
+          name="Resotonic-$RESOTONIC_VERSION-macOS-universal"
+          mkdir -p "dist/$name"
+          for relative in VST3/Resotonic.vst3 AU/Resotonic.component Standalone/Resotonic.app; do
+            bundle="$artefacts/$relative"
+            binary="$bundle/Contents/MacOS/Resotonic"
+            lipo -verify_arch arm64 x86_64 "$binary"
+            codesign --force --sign - "$bundle"
+            codesign --verify --strict "$bundle"
+            ditto "$bundle" "dist/$name/${relative##*/}"
+          done
+          cp README.md "dist/$name/README.md"
+          cp CHANGELOG.md "dist/$name/CHANGELOG.md"
+          cp LICENSE "dist/$name/LICENSE"
+          ditto -c -k --keepParent "dist/$name" "dist/$name.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Resotonic-macOS-universal
+          path: dist/Resotonic-*-macOS-universal.zip
+          if-no-files-found: error
+
+  attach:
+    needs: build
+    if: github.ref_type == 'tag' || inputs.release_tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Resotonic-macOS-universal
+          path: dist
+
+      - name: Attach ZIP to the existing release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          for attempt in {1..6}; do
+            if gh release view "$RELEASE_TAG" --json id >/dev/null 2>&1; then
+              gh release upload "$RELEASE_TAG" dist/Resotonic-*-macOS-universal.zip --clobber
+              exit 0
+            fi
+            if [[ "$attempt" != 6 ]]; then sleep 10; fi
+          done
+          echo "::notice::Create the GitHub Release for $RELEASE_TAG, then rerun this job to attach the ZIP."

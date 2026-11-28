@@ -2,8 +2,8 @@
 
 ![CI](https://github.com/gadaged/resotonic/actions/workflows/ci.yml/badge.svg)
 ![License](https://img.shields.io/badge/license-AGPL--3.0-blue)
-![Version](https://img.shields.io/badge/version-0.20.0-orange)
-![Platform](https://img.shields.io/badge/platform-Windows%20VST3%20%2B%20Standalone-lightgrey)
+![Version](https://img.shields.io/badge/version-0.20.2-orange)
+![Platform](https://img.shields.io/badge/platform-Windows%20%2F%20macOS-lightgrey)
 
 ![screenshot](docs/screenshot.png)
 
@@ -18,8 +18,15 @@ harmonics, and a bitcrush adds retro grit.
 
 ## Download
 
-Windows VST3 + Standalone, free: grab the latest build from
-[**Releases**](../../releases). A fresh instance is fully transparent.
+Check [**Releases**](../../releases) for Windows VST3 and Standalone builds, and for the
+macOS Universal ZIP when it is attached. The macOS ZIP includes VST3, AU and Standalone
+for Apple silicon and Intel (macOS 11 or later). A fresh instance passes audio through
+with the reported processing latency.
+
+On macOS, install the entire `.vst3` bundle in `~/Library/Audio/Plug-Ins/VST3` or the
+`.component` bundle in `~/Library/Audio/Plug-Ins/Components`, then rescan in your DAW.
+The current macOS workflow uses ad-hoc signing. Check the release notes for the status
+of Developer ID signing and notarization.
 
 ## Signal flow
 
@@ -55,19 +62,20 @@ IN ──► BITCRUSH (pre) ──► FILTER ──► RESONATOR ──► SQUAS
 ## DSP notes
 
 - Cascaded RBJ peaking biquads: up to 120 reserved band slots, only the active ones are
-  processed (≤120 worst case, ~4 % of one core measured); coefficients refresh in
-  ≤128-sample chunks with log-domain frequency glide. Zero allocations on the audio thread.
+  processed. Coefficients are cached and updated on a continuous 128-sample schedule
+  with log-domain frequency glide.
 - Squash: 2× oversampled polyphase halfband (off at fs ≥ 120 kHz), Padé tanh, DC blocker,
-  latency reported to the host and the internal dry path aligned.
+  latency reported to the host, with the wet/dry mix and host bypass time-aligned.
 - Pitch follower: NSDF/MPM with parabolic interpolation, octave hysteresis, ±octave lag
-  window while locked; constant/DC windows are rejected outright.
+  window while locked and anti-alias filtering before decimation to roughly 12 kHz.
+  Constant/DC windows are rejected.
 - Spectrum: lock-free FIFOs (output + dry-input ghost) → 4096-point FFT, sliding window,
   analytic band curves from a triple-buffered snapshot.
 
 ## Presets
 
-**40 factory presets** grouped in the UI by family — noise / chiptune / squash-first /
-bodies-and-keys / dynamic / surgical:
+**40 factory presets** grouped in the UI by family — Default / Bodies / Texture /
+Dynamic / Squash / Surgical / Noise / Chiptune:
 
 <details>
 <summary>Full preset list</summary>
@@ -91,7 +99,7 @@ Brick Wall · Soft Tape · Bass Pump
 
 ## Parameters
 
-51 automatable parameters. FINE detune (±50 cents) and WIDTH (multiplier) per note are
+53 automatable parameters. FINE detune (±50 cents) and WIDTH (multiplier) per note are
 edited on the spectrum handles (right-click a handle for the host automation menu).
 The factory `Default` preset equals the fresh-plugin state — fully transparent.
 
@@ -100,13 +108,13 @@ The factory `Default` preset equals the fresh-plugin state — fully transparent
 
 | Section | Parameter | Range | Default |
 |---|---|---|---|
-| Harmony | Key / Octave / Scale / Chord / Target | C..B / 1..6 / 15 scales / 12 templates / Chord-Scale-Chromatic | C / 3 / Major / Minor / Chord |
+| Harmony | Key NOTE+SIGN / Octave / Scale / Chord / Target | C..B + Auto·Sharps·Flats / 1..6 / 15 scales / 12 templates / Chord-Scale-Chromatic | C / 3 / Major / Minor / Chord |
 | Chord Source | Follow | Off / Audio (+ MIDI via routing) | Off |
 | Notes ×4 | Gain / All Oct | ±24 dB / on-off | 0 dB / off |
 | Resonator | Overtones / Harmonics / Rolloff / Bandwidth / All Oct / Spread | ±24 dB / 1..10 / 0..24 dB/oct / 0.3..3 st / on-off / on-off | 0 / 6 / 0 / 1.0 / off / off |
 | Squash | Drive / Squash / Shape / Bias / Makeup | 0..24 dB / 0..36 dB / 0..1 / ±1 / 0..24 dB | 0 / 0 / 0.3 / 0 / 0 |
 | | Sync / Rate / Attack / Release | Free,BPM,Note / 4/1..1/16T / 1..200 ms / 10..2000 ms | Free / 1/8 / 10 / 150 |
-| Bitcrush | On / Bits / Rate / Mix / Position | on-off / 1..16 (16=off) / 500..48000 Hz / 0..100 % / Pre,Post | off / 16 / 48000 / 0 / Pre |
+| Bitcrush | On / Bits / Rate / Mix / Position | on-off / 1..16 (16=off) / 500..48000 Hz / 0..100 % / Pre,Post | on / 16 / 48000 / 100 / Pre |
 | Filter | On / Type / Freq / Res | on-off / LP,HP,BP / 20..20000 Hz / 0.5..8 | off / LP / 20000 / 0.71 |
 | Output | Mix / Output / Auto Gain | 0..100 % / ±24 dB / on-off | 100 % / 0 / off |
 </details>
@@ -114,25 +122,35 @@ The factory `Default` preset equals the fresh-plugin state — fully transparent
 <details>
 <summary>Building from source</summary>
 
-Requirements: CMake 3.22+, Visual Studio 2022 or newer with the "Desktop development
-with C++" workload. JUCE is downloaded automatically (FetchContent).
+**Windows** requires CMake 3.22 or later and Visual Studio 2022 with Desktop development
+with C++. JUCE is downloaded through FetchContent.
 
 ```bat
-cmake -S . -B build -A x64
+cmake -S . -B build -A x64 -DBUILD_TESTING=ON
 cmake --build build --config Release
+ctest --test-dir build -C Release --output-on-failure
 ```
 
-Artefacts: `build\Resotonic_artefacts\Release\VST3\Resotonic.vst3` (auto-copied to
-`%LOCALAPPDATA%\Programs\Common\VST3\`), Standalone exe next to it, offline test suite in
-`tests\build_and_run.cmd` (25 case groups, 100+ assertions) and `tests\preset_check.ps1`
-(40 presets × 51 params). CI builds and runs both on every push (GitHub Actions,
-`windows-latest`).
+VST3 and Standalone are under `build/Resotonic_artefacts/Release`. Windows VST3 copy
+is enabled by default. Set `-DRESOTONIC_COPY_PLUGIN=OFF` to keep artifacts in the build tree.
+
+**macOS** requires CMake 3.22 or later and Xcode.
+
+```sh
+cmake -S . -B build-macos -G Xcode -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
+  '-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64' -DBUILD_TESTING=ON
+cmake --build build-macos --config Release
+ctest --test-dir build-macos -C Release --output-on-failure
+```
+
+The macOS workflow checks both architectures and packages the three bundles. The
+integration and test guide also covers release attachment and manual DAW checks.
+[Integration and testing guide](INSTALL_AND_TEST_RU.md)
 </details>
 
 ## Known limitations
 
 - Audio follow works best on monophonic material; dense chords keep the last lock.
-- At 192 kHz the low-f0 detection floor rises to ~94 Hz (fixed analysis window).
 - FOLLOW=MIDI: FL Studio does not deliver MIDI to VST3 effects over the wrapper input
   port in many versions — the Patcher workflow is documented in the manual.
 
