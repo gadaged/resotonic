@@ -14,9 +14,9 @@ namespace tr
 // the (mono) input and publishes its pitch class, which the processor feeds
 // into the same diatonic harmonisation as the MIDI path.
 //
-// Chain (v0.7, McLeod Pitch Method): mono input -> one-pole lowpass ~4 kHz ->
-// decimate x4 -> NSDF (normalised square difference) over a 1024-sample window
-// (at fs/4) -> FIRST NSDF local maximum >= 0.85 of the global max, scanning
+// Chain (v0.7, McLeod Pitch Method): mono input -> fourth-order lowpass ~1.5 kHz ->
+// decimate to ~12 kHz -> NSDF (normalised square difference) over a 1024-sample window
+// (at the analysis sample rate) -> FIRST NSDF local maximum >= 0.85 of the global max, scanning
 // lags small -> large (high -> low frequencies: the smallest period wins, so
 // chord subharmonics cannot be picked) -> parabolic sub-lag refinement -> f0
 // -> midi pitch class. While locked with a confident reading, the lag search
@@ -103,10 +103,10 @@ private:
     // otherwise the global argmax of the scanned range (best effort)
     void pickPeak (int plo, int phi, float thresh, int& peakLag, float& peakVal) noexcept;
 
-    static constexpr int   kWindow         = 1024;  // analysis window at fs/4 (power of two)
+    static constexpr int   kWindow         = 1024;  // analysis window at ~12 kHz (power of two)
     static constexpr int   kWindowMask     = kWindow - 1;
-    static constexpr int   kDecimFactor    = 4;
-    static constexpr int   kDetectInterval = 256;   // base-rate samples between detections
+    int decimFactor = 4;
+    int detectInterval = 256;  // scaled with sample rate in prepare()
     static constexpr float kConfidenceGate = 0.5f;  // NSDF peak floor for a usable measurement
     static constexpr float kPeakThreshold  = 0.85f; // MPM: first peak >= 0.85 * global max wins
     static constexpr double kOctaveCents   = 30.0;  // "one octave away" tolerance
@@ -120,16 +120,27 @@ private:
     static constexpr double kCandidateHoldSec = 0.150; // slow-path confirmation time
     static constexpr double kPcHoldSec     = 0.300; // a changed pc is pinned for at least this long
     static constexpr float kSilenceRms     = 0.002f;
-    static constexpr float kLpCutoffHz     = 4000.0f;
+    static constexpr float kLpCutoffHz     = 1500.0f;
 
     double fs = 48000.0;
-    int    lagMin = 12, lagMax = 218;   // NSDF lag range (55..1000 Hz at fs/4;
-                                        // at 192 kHz the kWindow/2 cap lifts the
-                                        // low-f0 floor to ~94 Hz silently)
+    int    lagMin = 12, lagMax = 218;   // NSDF lag range (55..1000 Hz at analysis rate)
 
-    float lpZ = 0.0f;                   // one-pole anti-alias filter state
-    float lpA = 0.4f;                   // filter coefficient (from fs in prepare)
-    int   decimPhase = 0;               // base-sample phase inside the x4 decimation group
+    // Fourth-order Butterworth anti-alias lowpass (two second-order sections).
+    // Double precision avoids loss of accuracy at high host sample rates.
+    struct AntiAliasSection
+    {
+        double b0 = 1.0, b1 = 0.0, b2 = 0.0, a1 = 0.0, a2 = 0.0;
+        double z1 = 0.0, z2 = 0.0;
+        double process (double x) noexcept
+        {
+            const double y = b0 * x + z1;
+            z1 = b1 * x - a1 * y + z2;
+            z2 = b2 * x - a2 * y;
+            return y;
+        }
+    };
+    AntiAliasSection antiAlias[2];
+    int   decimPhase = 0;               // base-sample phase inside the decimation group
 
     float window[kWindow] = {};         // ring of decimated samples
     int   windowPos  = 0;               // oldest slot (next write)
@@ -148,7 +159,7 @@ private:
     int    candidateHits = 0;           // consecutive measurements agreeing with candidatePc
     double candidateSec  = 0.0;         // total time candidatePc has been the measurement
     double pcHoldSec     = 0.0;         // the locked pc cannot change again for this long
-    double silenceSec    = 0.0;         // consecutive silence duration
+    double silenceSec    = 0.0;         // consecutive unusable-reading duration
     double activeF0      = 0.0;         // f0 of the last consistent measurement (octave guard)
     double activeConf    = 0.0;         // its NSDF confidence
     double lockSinceSec  = 0.0;         // how long the current pc has been locked (v0.12)

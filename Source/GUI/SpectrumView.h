@@ -16,7 +16,8 @@
 // resolution across the whole graph.
 //
 // Per-frame cost control: the grid (lines + labels + border) is baked once
-// into gridImage (rebuilt on resize only), the pixel->bin mapping and the
+// into gridImage (rebaked on resize, theme or device-scale change), the
+// pixel->bin mapping and the
 // per-point cos/sin table are cached (rebuilt on resize / fs change only),
 // the band curves are rebuilt only when the band snapshot actually changes
 // (hash of the snapshot vs lastCurveHash) and the spectrum fill path is
@@ -158,7 +159,12 @@ private:
     juce::Path totalCurvePath, roleCurvePath[tr::kMaxNotes];
     juce::Path residualFillPath;   // v0.13: region removed by the RESID duck
     juce::Path residualEdgePath;   // v0.13: the effective (post-duck) curve
-    juce::Image gridImage;   // baked grid + labels (rebuilt on resize only)
+    // baked grid + labels. gridBakeScale = device pixels per logical pixel the
+    // image was baked for (quantised to quarter steps, so a zoom drag does not
+    // rebake every frame); 0 = no scale known yet - the first paint() supplies
+    // it, because only the paint context knows the real display scale.
+    juce::Image gridImage;
+    float gridBakeScale = 0.0f;
     // FNV-1a over the band layout; curves rebuild only when it changes.
     juce::uint32 lastCurveHash = 0;
     bool curvesDirty = true;

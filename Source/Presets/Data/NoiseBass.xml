@@ -1,4 +1,4 @@
-<PARAMS version="0.9.0">
+<PARAMS version="0.20.2">
   <PARAM id="root" value="0"/>
   <PARAM id="octave" value="2"/>
   <PARAM id="scale" value="11"/>
@@ -22,7 +22,7 @@
   <PARAM id="width" value="1.0"/>
   <PARAM id="output" value="0"/>
   <PARAM id="mix" value="80"/>
-  <PARAM id="drive" value="4"/>
+  <PARAM id="drive" value="0"/>
   <PARAM id="squash" value="0"/>
   <PARAM id="shape" value="0.3"/>
   <PARAM id="bias" value="0"/>
@@ -50,4 +50,6 @@
   <PARAM id="squashTrigPitch" value="0"/>
   <PARAM id="harmSpread" value="0"/>
   <PARAM id="autoGain" value="0"/>
+  <PARAM id="keyAccidental" value="0"/>
+  <PARAM id="filterOn" value="1"/>
 </PARAMS>

@@ -1,4 +1,4 @@
-<PARAMS version="0.9.0">
+<PARAMS version="0.20.2">
   <PARAM id="root" value="0"/>
   <PARAM id="octave" value="6"/>
   <PARAM id="scale" value="0"/>
@@ -50,4 +50,6 @@
   <PARAM id="squashTrigPitch" value="0"/>
   <PARAM id="harmSpread" value="0"/>
   <PARAM id="autoGain" value="0"/>
+  <PARAM id="keyAccidental" value="0"/>
+  <PARAM id="filterOn" value="1"/>
 </PARAMS>

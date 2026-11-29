@@ -6,83 +6,91 @@ namespace tr
 void ToneFilterEngine::prepare (double sampleRate)
 {
     fs = sampleRate;
-    aSm = 1.0f - std::exp (-1.0f / (kSmoothingTauSec * (float) fs));
-
-    juce::dsp::ProcessSpec spec { fs, (juce::uint32) kCoeffUpdateBlock, 2 };
-    svf.prepare (spec);
-    svf.reset();
-
-    freqSm = juce::jmin (freqT, (float) fs * kNyquistGate);
-    resSm  = juce::jlimit (0.05f, 20.0f, qT);
+    aSm = (float) -std::expm1 (-1.0 / (kSmoothingTauSec * fs));
+    fadeLength = juce::jmax (1, juce::roundToInt (0.005 * fs));
+    reset();
 }
 
-void ToneFilterEngine::reset()
+void ToneFilterEngine::reset() noexcept
 {
-    svf.reset();
+    std::fill_n (integrator1, 2, 0.0f);
+    std::fill_n (integrator2, 2, 0.0f);
+    freqSm = juce::jmin (freqT, (float) fs * kNyquistGate);
+    resSm = qT;
+    weights = { 1.0f, 0.0f, 0.0f, 0.0f };
+    appliedFreq = appliedQ = -1.0f;
+    samplesToCoeff = destination = fadeRemaining = 0;
 }
 
 void ToneFilterEngine::setParams (int typeIdx, float freq, float q)
 {
     typeT = juce::jlimit (0, 3, typeIdx);
     freqT = juce::jlimit (20.0f, 20000.0f, freq);
-    qT    = juce::jlimit (0.5f, 8.0f, q);
+    qT = juce::jlimit (0.5f, 8.0f, q);
 }
 
 void ToneFilterEngine::process (juce::AudioBuffer<float>& buffer)
 {
-    if (typeT == 0)
+    if (typeT != destination)
     {
-        // Off: keep the smoothed values glued to the targets so re-enabling
-        // starts from the current settings instead of gliding from stale state
-        freqSm = juce::jmin (freqT, (float) fs * kNyquistGate);
-        resSm  = juce::jlimit (0.05f, 20.0f, qT);
+        startWeights = weights;
+        destination = typeT;
+        fadeRemaining = fadeLength;
+    }
+    if (destination == 0 && fadeRemaining == 0)
+    {
+        reset();
         return;
     }
 
-    const int numSamples  = buffer.getNumSamples();
     const int numChannels = juce::jmin (2, buffer.getNumChannels());
-    if (numSamples <= 0 || numChannels <= 0)
-        return;
+    if (numChannels <= 0) return;
+    float* channels[2] { buffer.getWritePointer (0),
+                         numChannels > 1 ? buffer.getWritePointer (1) : nullptr };
+    const float freqTarget = juce::jmin (freqT, (float) fs * kNyquistGate);
 
-    switch (typeT)
+    for (int i = 0; i < buffer.getNumSamples(); ++i)
     {
-        case 1:  svf.setType (juce::dsp::StateVariableTPTFilterType::lowpass);  break;
-        case 2:  svf.setType (juce::dsp::StateVariableTPTFilterType::highpass); break;
-        default: svf.setType (juce::dsp::StateVariableTPTFilterType::bandpass); break;
-    }
-
-    float* chPtr[2] = { buffer.getWritePointer (0),
-                        numChannels > 1 ? buffer.getWritePointer (1) : nullptr };
-
-    const float freqMax = (float) fs * kNyquistGate;
-
-    for (int i = 0; i < numSamples; ++i)
-    {
-        freqSm += aSm * (juce::jmin (freqT, freqMax) - freqSm);
-        resSm  += aSm * (juce::jlimit (0.05f, 20.0f, qT) - resSm);
-
-        // the TPT coefficient update (tan/div inside juce) is expensive: run it
-        // every 32 samples. The 20 ms parameter smoothing makes the staircase
-        // inaudible (each step is ~3 % of the current parameter movement) and
-        // the block start always refreshes, so no stale coefficients.
-        if ((i & 31) == 0)
+        freqSm += aSm * (freqTarget - freqSm);
+        resSm += aSm * (qT - resSm);
+        if (samplesToCoeff == 0)
         {
-            svf.setCutoffFrequency (freqSm);
-            svf.setResonance (resSm);
+            samplesToCoeff = 32;
+            if (freqSm != appliedFreq || resSm != appliedQ)
+            {
+                appliedFreq = freqSm;
+                appliedQ = resSm;
+                g = (float) std::tan (juce::MathConstants<double>::pi * appliedFreq / fs);
+                inverseQ = 1.0f / appliedQ;
+                normaliser = 1.0f / (1.0f + g * (g + inverseQ));
+            }
         }
-
-        const float bpGain = 1.0f / resSm;   // juce bandpass peaks at ~Q; scale to 0 dB
+        --samplesToCoeff;
+        if (fadeRemaining > 0)
+        {
+            const float previous = (float) --fadeRemaining / (float) fadeLength;
+            for (size_t k = 0; k < weights.size(); ++k)
+                weights[k] = previous * startWeights[k];
+            weights[(size_t) destination] += 1.0f - previous;
+            if (destination == 0 && fadeRemaining == 0)
+            {
+                reset();
+                return;
+            }
+        }
 
         for (int ch = 0; ch < numChannels; ++ch)
         {
-            float y = svf.processSample (ch, chPtr[ch][i]);
-            if (typeT == 3)
-                y *= bpGain;
-            chPtr[ch][i] = y;
+            const float x = channels[ch][i];
+            const float hp = normaliser * (x - (g + inverseQ) * integrator1[ch] - integrator2[ch]);
+            const float bp = g * hp + integrator1[ch];
+            const float lp = g * bp + integrator2[ch];
+            integrator1[ch] = g * hp + bp;
+            integrator2[ch] = g * bp + lp;
+            channels[ch][i] = weights[0] * x + weights[1] * lp
+                            + weights[2] * hp + weights[3] * inverseQ * bp;
         }
     }
-
-    svf.snapToZero();
 }
 
 } // namespace tr

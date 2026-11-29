@@ -17,6 +17,8 @@ public:
 
     void process (juce::AudioBuffer<float>& buffer);
 
+    bool isIdle() const noexcept { return mixT == 0.0f && mixSm == 0.0f; }
+
     // bits 1..16 (16 = no quantisation), rateHz 500..48000, mix 0..1
     void setParams (float bits, float rateHz, float mix);
 

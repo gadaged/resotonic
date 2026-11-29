@@ -21,13 +21,14 @@ class SquashEngine
 {
 public:
     void prepare (double sampleRate, int maxBlockSize);
+    void reset() noexcept;
 
     // Raw parameter values, read by the processor once per block; internal
     // smoothing of all of them happens per sample inside process().
     // biasVal (-1..1) shifts the curve's operating point: even harmonics, saw-
     // like asymmetry (the wet-path DC blocker removes the resulting offset).
-    // on == false forces depth 0 (transparent dry path); the oversampled
-    // clipper stage keeps running so the reported latency never changes.
+    // on == false fades to delayed dry and then suspends the clipper.
+    // The reported latency stays fixed.
     void setParams (float driveDb, float squashDb, float shapeVal, float biasVal,
                     float makeupDb, int syncIdx, int rateIdx,
                     float attackMs, float releaseMs, bool on);
@@ -42,11 +43,8 @@ public:
 
     int getLatencySamples() const noexcept { return reportedLatency; }
 
-#if TR_OFFLINE_TEST
-    // offline harness only: direct observation of the chunked BPM phase
-    // bookkeeping (the audio path never reads it)
+    // Offline diagnostic for the BPM phase.
     long long getPeriodIdxForTest() const noexcept { return lastPeriodIdx; }
-#endif
 
     std::atomic<float> grDb      { 0.0f };  // effective press depth (depth * envelope)
     std::atomic<float> env       { 0.0f };  // envelope value 0..1
@@ -132,6 +130,7 @@ private:
         true, true
     };
 
+    bool wetDormant = false;
     float dcX1[2] = {}, dcY1[2] = {};
     float dryDelay[2][kDelayCap] = {};
     int   dryDelayLen = 0, delayPos = 0;

@@ -40,7 +40,7 @@ void BitCrushEngine::process (juce::AudioBuffer<float>& buffer)
     // The rate knob tops out at 48 kHz = "Nyquist hold": at fs > ~49 kHz the
     // 0.98*fs gate is unreachable and the stage would never be transparent,
     // so cap the threshold at the knob maximum.
-    const bool transparent = bitsT >= 15.0f && rateT >= juce::jmin (fsF * 0.98f, 47999.0f);
+    const float transparentRate = juce::jmin (fsF * 0.98f, 47999.0f);
 
     for (int i = 0; i < numSamples; ++i)
     {
@@ -50,8 +50,13 @@ void BitCrushEngine::process (juce::AudioBuffer<float>& buffer)
         if (mixT == 0.0f && mixSm < kMixGate)
             mixSm = 0.0f;                // flush the decay path (no denormals)
 
-        // transparent shortcuts: closed mix, or >= 15 bits at ~native hold rate
-        const bool bypass = mixSm < kMixGate || transparent;
+        // transparent shortcuts: closed mix, or >= 15 bits at ~native hold rate.
+        // Decided on the SMOOTHED values: on the targets a jump from heavy
+        // crush to 16 bits would bypass the stage on the very next sample, a
+        // hard step from the quantised to the clean signal (audible click).
+        // The smoothed quantiser step is inaudible long before bitsSm
+        // reaches 15, so the handover stays click-free in both directions.
+        const bool bypass = mixSm < kMixGate || (bitsSm >= 15.0f && rateSm >= transparentRate);
 
         // quantiser step is channel-independent: derive it once per sample
         const float halfLevels = bypass ? 0.0f : std::exp2 (bitsSm - 1.0f);

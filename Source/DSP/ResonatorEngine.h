@@ -53,15 +53,18 @@ public:
     // on (AO's octave series is the spread series with the ratio flattened).
     void setHarmonicSpread (bool on) noexcept { harmSpread = on; }
 
-    void process (juce::AudioBuffer<float>& buffer, const ControlSnapshot& cs, SnapshotPublisher& pub);
+    void process (juce::AudioBuffer<float>& buffer, const ControlSnapshot& cs, SnapshotPublisher& pub, bool publish = true);
 
-    // v0.20: parameter-only snapshot for the GUI (the host bypassed the plugin,
-    // the audio thread is idle - the editor publishes the predicted layout)
-    void publishPredictedSnapshot (const ControlSnapshot& cs, SnapshotPublisher& pub);
+    // Pure parameter-only layout: safe to call from the message thread.
+    static Snapshot makePredictedSnapshot (const ControlSnapshot& cs, double sampleRate,
+                                           bool allOct, const bool perNote[kMaxNotes], bool spread);
 
 private:
     Biquad bands[2][kMaxBands];        // [channel][band], processed in series
     float  bandGainDb[kMaxBands] = {};
+    struct CoeffKey { float freq = -1.0f, q = 0.0f, gain = 0.0f; };
+    CoeffKey coeffKeys[kMaxBands] {};
+    bool activeSpread[kMaxSlots] {}, pendingSpread[kMaxSlots] {};
     bool   bandActive[kMaxBands] = {}; // band is in the current chunk's active list
     float  chainIn1[2] = {};           // last two chain-input samples per channel: keeps
     float  chainIn2[2] = {};           // a re-entering first band's state warm (no click)
@@ -74,11 +77,14 @@ private:
     int    modeCooldown[kMaxSlots]     = {};   // samples left to hold the slot faded out
     bool   activeOctMode[kMaxSlots]    = {};   // mode the bands currently sound at
     bool   pendingOctMode[kMaxSlots]   = {};   // mode to adopt once the cooldown expires
-    int    modeSwitchSamples = 0;              // cooldown length (6 smoothing taus, from fs)
+    int    modeSwitchSamples = 0;              // cooldown length (9 smoothing taus, from fs)
     int    prevNumSlots = 0;                   // last block's layout (global cooldown trigger)
     int    prevHarmMax  = 0;
+    int    samplesToCoeff = 0;
+    int    activeIdx[kMaxBands] {};
+    int    activeCount = 0;
     int    audioBandTop = 0;                   // bands [0, audioBandTop) are in the series chain
-    static constexpr float kModeFadeTaus = 6.0f;   // fadeout length in smoothing taus
+    static constexpr float kModeFadeTaus = 9.0f;   // fadeout length in smoothing taus
     double currentSampleRate     = 44100.0;
     bool   allOct = false;             // harmonic h sits at f * 2^(h-1) instead of f * h (all slots)
     bool   perNoteOct[kMaxSlots] = {};// same, per chord note slot (global switch ORs in)

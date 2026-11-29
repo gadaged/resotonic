@@ -10,7 +10,8 @@ Everything the README condenses, in full.
 - **FOLLOW**: `Off` — static harmony; `Audio` — the built-in pitch follower retunes the
   chord to whatever you feed in (monophonic material works best; route a track through
   **Sidechain** to follow it instead of the main input); `MIDI` — notes played into the
-  plugin (see the routing note below).
+  plugin. The FOLLOW menu lists only Off / Audio (MIDI requires the routing setup below);
+  select MIDI through host automation.
 - **NOTES**: one GAIN per chord note. Positive = boost, negative = cut a notch. **AO** per
   note = the harmonic series becomes pure octaves (f, 2f, 4f… up to 10 octaves). On add9
   templates the fourth slot is the NINTH (root + 14 semitones) — fine detune can never
@@ -35,7 +36,8 @@ Everything the README condenses, in full.
   scope shows input vs crushed waveform.
 - **FILTER**: an on-switch in the section title + LP / HP / BP *before* the resonator —
   shapes what the resonator "hears" (the switch sits in the title row; the tooltip
-  explains the signal position).
+  explains the signal position). Clicking the on-switch while the type is still Off
+  picks LowPass.
 - **AUTO GAIN** (OUTPUT title): matches the effect loudness to the input level — handy
   with deep resonance settings.
 - **THEME / ACCENT** (top right): dark or light UI, 12 accent colours. Stored per plugin
@@ -45,8 +47,9 @@ Everything the README condenses, in full.
 
 Chord note names follow the key: minor-ish scales use the relative major's accidentals, so
 C minor shows **C · Eb · G** (not D#). Major-ish scales lean sharp (C major → E, no Fb).
-The key row can force the spelling (`Auto` / `Sharps` / `Flats`) when you want an explicit
-Eb major instead of D# major.
+The key row is a NOTE + SIGN pair: the SIGN control (`Auto` / `Sharps` / `Flats`) forces
+the spelling when you want an explicit Eb major instead of D# major. In `Auto` a
+black-key root keeps its accidental (C#) — it is never collapsed to a natural.
 
 ## FOLLOW = MIDI in FL Studio (routing note)
 
@@ -67,6 +70,7 @@ MIDI settings).
 
 ## Preset families
 
+- **DEFAULT** — `Default`, the transparent starting point (equals the fresh-plugin state).
 - **BODIES / TEXTURE / DYNAMIC / SURGICAL** — the classic Resotonic set: from subtle
   warmth (Warm Body) to surgical notches (Notch EQ Key).
 - **NOISE** — presets designed for noise/ambience inputs: White Rain, Noise Soprano,
@@ -80,5 +84,5 @@ MIDI settings).
 
 ## Parameters
 
-51 automatable parameters. All factory presets carry the full set; `Default` equals the
+53 automatable parameters. All factory presets carry the full set; `Default` equals the
 fresh-plugin state. See the table in [README.md](../README.md#parameters).

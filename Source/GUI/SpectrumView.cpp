@@ -93,14 +93,22 @@ void SpectrumView::themeChanged()
 void SpectrumView::bakeGridImage()
 {
     const auto bounds = getLocalBounds();
-    if (bounds.isEmpty())
+    if (bounds.isEmpty() || gridBakeScale <= 0.0f)
     {
-        gridImage = {};
+        gridImage = {};   // no device scale known before the first paint
         return;
     }
 
-    gridImage = juce::Image (juce::Image::ARGB, bounds.getWidth(), bounds.getHeight(), true);
+    // v0.20.1: baked at the resolution the component is DISPLAYED at. A 1x
+    // raster is stretched by the context transform (HiDPI, Retina, canvas
+    // zoom), which blurred the grid lines and the frequency labels while the
+    // curves painted above them stayed crisp vectors.
+    const int pw = juce::jmax (1, (int) std::ceil ((float) bounds.getWidth() * gridBakeScale));
+    const int ph = juce::jmax (1, (int) std::ceil ((float) bounds.getHeight() * gridBakeScale));
+    gridImage = juce::Image (juce::Image::ARGB, pw, ph, true);
     juce::Graphics g (gridImage);
+    g.addTransform (juce::AffineTransform::scale ((float) pw / (float) bounds.getWidth(),
+                                                  (float) ph / (float) bounds.getHeight()));
     const auto& pal = trgui::pal (*this);
     g.fillAll (juce::Colour (pal.plotBg));
     g.setColour (juce::Colour (pal.frame));
@@ -180,7 +188,8 @@ void SpectrumView::timerCallback()
         curvesDirty = true;
     }
 
-    publisherRef.read (snapshot);
+    tr::Snapshot next;
+    if (publisherRef.read (next)) snapshot = next;
     const auto hash = computeSnapshotHash();
     if (curvesDirty || hash != lastCurveHash)
     {
@@ -257,19 +266,27 @@ void SpectrumView::rebuildPointTable (float binHz)
 // moves at the full timer rate regardless of the host buffer size.
 bool SpectrumView::processFifo (tr::SpectrumFifo& fifo, FftChain& chain)
 {
-    int numChunks = 0;
-    while (numChunks < fftSize / fifoChunk
-           && fifo.read (staging + numChunks * fifoChunk, fifoChunk))
-        ++numChunks;
-    if (numChunks == 0)
-        return false;   // less than one chunk of new audio - keep the previous frame
-
-    // Shift the window left and append the fresh samples at the tail. The cap
-    // (fftSize per tick) bounds the work; older backlog stays in the fifo and
-    // drains over the following ticks.
-    const int numNew = numChunks * fifoChunk;
-    std::memmove (chain.window, chain.window + numNew, (size_t) (fftSize - numNew) * sizeof (float));
-    std::memcpy (chain.window + fftSize - numNew, staging, (size_t) numNew * sizeof (float));
+    // At 192 kHz a 30 Hz GUI tick receives about 6400 samples. Drain up to
+    // one FIFO capacity per tick, retaining only the latest FFT window.
+    int remaining = tr::SpectrumFifo::capacity / fifoChunk;
+    bool received = false;
+    while (remaining > 0)
+    {
+        int numChunks = 0;
+        while (numChunks < fftSize / fifoChunk && remaining > 0
+               && fifo.read (staging + numChunks * fifoChunk, fifoChunk))
+        {
+            ++numChunks;
+            --remaining;
+        }
+        if (numChunks == 0) break;
+        received = true;
+        const int numNew = numChunks * fifoChunk;
+        std::memmove (chain.window, chain.window + numNew, (size_t) (fftSize - numNew) * sizeof (float));
+        std::memcpy (chain.window + fftSize - numNew, staging, (size_t) numNew * sizeof (float));
+        if (numChunks < fftSize / fifoChunk) break;
+    }
+    if (! received) return false;
 
     std::memcpy (chain.fftData, chain.window, (size_t) fftSize * sizeof (float));
     juce::FloatVectorOperations::clear (chain.fftData + fftSize, fftSize);  // FFT scratch area
@@ -416,6 +433,7 @@ void SpectrumView::rebuildCurves()
             roleActive[band.role] = true;
     }
 
+    float effectiveDb[numPlotPoints] {};
     for (int col = 0; col < numPlotPoints; ++col)
     {
         const double c  = trigCache[(size_t) (4 * col)];
@@ -423,6 +441,7 @@ void SpectrumView::rebuildCurves()
         const double c2 = trigCache[(size_t) (4 * col + 2)];
         const double s2 = trigCache[(size_t) (4 * col + 3)];
 
+        double chainR = 1.0, chainI = 0.0;
         float totalDb = 0.0f;
         float roleDb[tr::kMaxNotes] = {};
         for (int i = 0; i < numCoeffs; ++i)
@@ -432,13 +451,28 @@ void SpectrumView::rebuildCurves()
             const double numI = (double) cf.b1 * s + (double) cf.b2 * s2;
             const double denR = 1.0 + (double) cf.a1 * c + (double) cf.a2 * c2;
             const double denI = (double) cf.a1 * s + (double) cf.a2 * s2;
-            const double mag2 = (numR * numR + numI * numI) / (denR * denR + denI * denI + 1.0e-30);
+            const double den = denR * denR + denI * denI + 1.0e-30;
+            const double mag2 = (numR * numR + numI * numI) / den;
+            if (lastResidualLin < 0.999f)
+            {
+                const double re = (numR * denR + numI * denI) / den;
+                const double im = (numI * denR - numR * denI) / den;
+                const double nextR = chainR * re - chainI * im;
+                chainI = chainR * im + chainI * re;
+                chainR = nextR;
+            }
             const float db = 10.0f * (float) std::log10 (juce::jmax (mag2, 1.0e-12));
             totalDb += db;
             if (cf.role >= 0 && cf.role < tr::kMaxNotes)
                 roleDb[cf.role] += db;
         }
         colTotalDb[(size_t) col] = totalDb;
+        if (lastResidualLin < 0.999f)
+        {
+            const double re = chainR + lastResidualLin - 1.0;
+            effectiveDb[col] = juce::jlimit (-60.0f, curveMaxDb,
+                (float) (10.0 * std::log10 (juce::jmax (re * re + chainI * chainI, 1.0e-6))));
+        }
         for (int role = 0; role < tr::kMaxNotes; ++role)
             colRoleDb[role][(size_t) col] = roleDb[role];
     }
@@ -467,16 +501,10 @@ void SpectrumView::rebuildCurves()
     if (residualLin < 0.999f)
     {
         const float dx = plotRect.getWidth() / (float) (numPlotPoints - 1);
-        auto effDb = [this] (float totalDb)
-        {
-            const float h = std::pow (10.0f, totalDb * 0.05f) + (residualLin - 1.0f);
-            return juce::jlimit (-60.0f, curveMaxDb, 20.0f * std::log10 (juce::jmax (h, 0.001f)));
-        };
-        residualEdgePath.startNewSubPath (plotRect.getX(),
-                                          yForCurveDb (effDb (colTotalDb.front())));
+        residualEdgePath.startNewSubPath (plotRect.getX(), yForCurveDb (effectiveDb[0]));
         for (int i = 1; i < numPlotPoints; ++i)
             residualEdgePath.lineTo (plotRect.getX() + dx * (float) i,
-                                     yForCurveDb (effDb (colTotalDb[(size_t) i])));
+                                     yForCurveDb (effectiveDb[i]));
         residualFillPath = residualEdgePath;
         for (int i = numPlotPoints - 1; i >= 0; --i)
             residualFillPath.lineTo (plotRect.getX() + dx * (float) i,
@@ -700,8 +728,22 @@ void SpectrumView::mouseWheelMove (const juce::MouseEvent& e,
 void SpectrumView::paint (juce::Graphics& g)
 {
     const auto& pal = trgui::pal (*this);
+
+    // v0.20.1: the grid raster must match the device scale of THIS context
+    // (DPI change, window moved to another monitor, canvas zoom). Rounded UP
+    // in quarter steps: never below the device resolution, and a resize drag
+    // rebakes at most a few times instead of on every frame.
+    const float deviceScale = juce::jlimit (0.25f, 4.0f,
+                                            g.getInternalContext().getPhysicalPixelScaleFactor());
+    const float wantScale = juce::jmax (1.0f, std::ceil (deviceScale * 4.0f) * 0.25f);
+    if (wantScale != gridBakeScale)
+    {
+        gridBakeScale = wantScale;
+        bakeGridImage();
+    }
+
     if (gridImage.isValid())
-        g.drawImageAt (gridImage, 0, 0);   // baked grid + labels + border
+        g.drawImage (gridImage, getLocalBounds().toFloat());   // baked grid + labels + border
     else
         g.fillAll (juce::Colour (pal.plotBg));
     if (plotRect.isEmpty())

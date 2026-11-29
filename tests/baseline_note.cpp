@@ -27,7 +27,7 @@ std::vector<float> makeBursts (double peak, double padLevel, double tauMs)
     return x;
 }
 
-void run (const std::vector<float>& input, const char* label, int expect)
+bool run (const std::vector<float>& input, const char* label, int expect)
 {
     SquashEngine squash;
     squash.prepare (kFs, kBlock);
@@ -49,21 +49,23 @@ void run (const std::vector<float>& input, const char* label, int expect)
     std::printf ("%s: retrigs=%d (%s) at", label, count, count == expect ? "OK" : "BAD");
     for (double ms : times) std::printf (" %.0f", ms);
     std::printf ("\n");
+    return count == expect;
 }
 }
 
 int main()
 {
-    run (makeBursts (0.5, 0.0, 50.0),  "bursts to silence (250 ms, tau 50)  ", 8);
-    run (makeBursts (0.5, 0.0, 120.0), "bursts overlapping (250 ms, tau 120)", 8);
-    run (makeBursts (0.5, 0.28, 50.0), "bursts over pad 0.28 (+5 dB)        ", 8);
-    run (makeBursts (0.5, 0.35, 50.0), "bursts over pad 0.35 (+3 dB)        ", 8);
+    bool ok = true;
+    ok = run (makeBursts (0.5, 0.0, 50.0),  "bursts to silence (250 ms, tau 50)  ", 8) && ok;
+    ok = run (makeBursts (0.5, 0.0, 120.0), "bursts overlapping (250 ms, tau 120)", 8) && ok;
+    ok = run (makeBursts (0.5, 0.28, 50.0), "bursts over pad 0.28 (+5 dB)        ", 8) && ok;
+    ok = run (makeBursts (0.5, 0.35, 50.0), "bursts over pad 0.35 (+3 dB)        ", 8) && ok;
 
     const int n = 96000;
     std::vector<float> steady ((size_t) n, 0.0f);
     for (int i = 0; i < n; ++i)
         steady[(size_t) i] = (float) (0.5 * std::sin (
             juce::MathConstants<double>::twoPi * 220.0 * (double) i / kFs));
-    run (steady, "steady tone                         ", 1);
-    return 0;
+    ok = run (steady, "steady tone                         ", 1) && ok;
+    return ok ? 0 : 1;
 }

@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdint>
 #include <cstring>
+#include "LatestSnapshot.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
@@ -331,46 +333,31 @@ struct Snapshot
 };
 
 //==============================================================================
-// Audio-thread -> GUI snapshot handoff (seqlock). The audio thread never
-// blocks: it flips a sequence counter odd, copies the payload and flips it
-// back even. The GUI retries when it raced a mid-copy write. A plain
-// triple-buffer here could hand the reader a slot the writer wrapped onto
-// (torn copy -> garbage frequencies reaching juce::Path).
-class SnapshotPublisher
+// Real frames have one audio producer. Predictions are owned exclusively by
+// the message thread and are discarded as soon as audio resumes.
+class SnapshotPublisher : public LatestSnapshot<Snapshot>
 {
 public:
-    void publish (const Snapshot& s) noexcept
+    void setPrediction (const Snapshot& value, std::uint32_t observedSeq) noexcept
     {
-        const int s1 = seq.load (std::memory_order_relaxed);
-        seq.store (s1 + 1, std::memory_order_relaxed);      // odd: copy in progress
-        std::atomic_thread_fence (std::memory_order_release);
-        data = s;
-        std::atomic_thread_fence (std::memory_order_release);
-        seq.store (s1 + 2, std::memory_order_relaxed);      // even: stable
+        prediction = value;
+        predictionSeq = observedSeq;
+        hasPrediction = true;
     }
-
     bool read (Snapshot& out) const noexcept
     {
-        for (int attempt = 0; attempt < 8; ++attempt)
+        if (hasPrediction && seqValue() == predictionSeq)
         {
-            const int s1 = seq.load (std::memory_order_acquire);
-            if (s1 < 2 || (s1 & 1) != 0)
-                continue;                                    // never published / mid-copy
-            out = data;                                      // may tear, checked below
-            std::atomic_thread_fence (std::memory_order_acquire);
-            if (seq.load (std::memory_order_relaxed) == s1)
-                return true;
+            out = prediction;
+            return true;
         }
-        return false;
+        hasPrediction = false;
+        return LatestSnapshot<Snapshot>::read (out);
     }
-
-    // v0.20: raw sequence value - an unchanged sequence between two GUI ticks
-    // means the audio thread stopped publishing (the host bypassed the plugin)
-    int seqValue() const noexcept { return seq.load (std::memory_order_relaxed); }
-
 private:
-    std::atomic<int> seq { 0 };
-    Snapshot data {};
+    mutable bool hasPrediction = false;
+    std::uint32_t predictionSeq = 0;
+    Snapshot prediction {};
 };
 
 //==============================================================================
@@ -457,59 +444,30 @@ struct FollowInfo
 // stage (pre or post position as configured).
 struct CrushScopeFrame
 {
-    float input[kMaxBands == 0 ? 1 : 160] = {};   // 160 samples ~= 3.3 ms @48k
+    float input[160] = {};   // 160 samples ~= 3.3 ms @48k
     float crushed[160] = {};
 };
 
-class CrushScopePublisher
-{
-public:
-    // seqlock, see SnapshotPublisher
-    void publish (const CrushScopeFrame& f) noexcept
-    {
-        const int s1 = seq.load (std::memory_order_relaxed);
-        seq.store (s1 + 1, std::memory_order_relaxed);      // odd: copy in progress
-        std::atomic_thread_fence (std::memory_order_release);
-        data = f;
-        std::atomic_thread_fence (std::memory_order_release);
-        seq.store (s1 + 2, std::memory_order_relaxed);      // even: stable
-    }
-
-    bool read (CrushScopeFrame& out) const noexcept
-    {
-        for (int attempt = 0; attempt < 8; ++attempt)
-        {
-            const int s1 = seq.load (std::memory_order_acquire);
-            if (s1 < 2 || (s1 & 1) != 0)
-                continue;                                    // never published / mid-copy
-            out = data;                                      // may tear, checked below
-            std::atomic_thread_fence (std::memory_order_acquire);
-            if (seq.load (std::memory_order_relaxed) == s1)
-                return true;
-        }
-        return false;
-    }
-
-private:
-    std::atomic<int> seq { 0 };
-    CrushScopeFrame data {};
-};
+using CrushScopePublisher = LatestSnapshot<CrushScopeFrame>;
 
 //==============================================================================
 // Factory presets (implementation: Presets/PresetManager.cpp)
 class PresetManager
 {
 public:
+    static constexpr int kNumPresets = 40;   // factory presets (name/resource arrays live in PresetManager.cpp)
+
     explicit PresetManager (juce::AudioProcessorValueTreeState& state);
 
     juce::StringArray getPresetNames() const;   // index 0 = "Default"
+    static constexpr int getNumPresets() noexcept { return kNumPresets; }   // allocation-free (wheel stepping)
     int getCurrentPreset() const;               // last applied index, -1 = external/user state
     void applyPreset (int index);               // loads BinaryData XML via replaceState
     void markExternalState() noexcept { current = -1; }   // host loaded a state: no factory preset matches
 
 private:
     juce::AudioProcessorValueTreeState& apvts;
-    int current = 0;
+    std::atomic<int> current { 0 };
 };
 
 } // namespace tr

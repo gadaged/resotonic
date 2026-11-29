@@ -1,4 +1,4 @@
-<PARAMS version="0.9.0">
+<PARAMS version="0.20.2">
   <PARAM id="root" value="0"/>
   <PARAM id="octave" value="4"/>
   <PARAM id="scale" value="0"/>
@@ -35,7 +35,7 @@
   <PARAM id="crushRate" value="48000"/>
   <PARAM id="crushMix" value="0"/>
   <PARAM id="crushPos" value="0"/>
-  <PARAM id="filterType" value="0"/>
+  <PARAM id="filterType" value="1"/>
   <PARAM id="filterFreq" value="20000"/>
   <PARAM id="filterQ" value="0.71"/>
   <PARAM id="allOct" value="0"/>
@@ -50,4 +50,6 @@
   <PARAM id="squashTrigPitch" value="0"/>
   <PARAM id="harmSpread" value="0"/>
   <PARAM id="autoGain" value="0"/>
+  <PARAM id="keyAccidental" value="0"/>
+  <PARAM id="filterOn" value="0"/>
 </PARAMS>
