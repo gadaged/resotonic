@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main, 'release/**']
-    paths: [VERSION]
+    paths: [VERSION, .github/workflows/release-macos.yml]
 
 permissions:
   contents: read
@@ -93,7 +93,7 @@ jobs:
           mkdir -p "$stage"
           for relative in VST3/Resotonic.vst3 AU/Resotonic.component Standalone/Resotonic.app; do
             bundle="$artefacts/$relative"
-            lipo -verify_arch arm64 x86_64 "$bundle/Contents/MacOS/Resotonic"
+            lipo "$bundle/Contents/MacOS/Resotonic" -verify_arch arm64 x86_64
             codesign --force --sign - "$bundle"
             codesign --verify --strict "$bundle"
             ditto "$bundle" "$stage/${relative##*/}"
