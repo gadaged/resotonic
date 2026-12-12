@@ -3,6 +3,52 @@
 namespace tr
 {
 
+namespace
+{
+float clampedAmount (float value, float defaultValue) noexcept
+{
+    return std::isfinite (value) ? juce::jlimit (0.0f, 1.0f, value) : defaultValue;
+}
+
+float smoothAmount (float previous, float target, float alpha) noexcept
+{
+    return std::abs (previous - target) < 0.0001f ? target : previous + alpha * (target - previous);
+}
+} // namespace
+
+ResonatorEngine::PlacementTable ResonatorEngine::makePlacementTable (float series, float spread) noexcept
+{
+    PlacementTable table {};
+    for (int i = 0; i < kMaxHarmonics; ++i)
+    {
+        const auto partial = (float) (i + 1);
+        const auto octave = (float) (1 << i);
+        int shift = 0;
+        for (int h = i + 1; h >= 2; h >>= 1)
+            ++shift;
+
+        const float colourRatio = partial / (float) (1 << shift);
+        const float spreadColour = series <= 0.0f ? colourRatio
+                                 : series >= 1.0f ? 1.0f
+                                 : std::pow (colourRatio, 1.0f - series);
+        const float fullSpread = octave * spreadColour;
+        const float morph = series <= 0.0f ? partial
+                          : series >= 1.0f ? octave
+                          : partial * std::pow (octave / partial, series);
+        const auto blend = [spread, fullSpread] (float from)
+        {
+            return spread >= 1.0f ? fullSpread : from + (fullSpread - from) * spread;
+        };
+
+        const auto index = (size_t) i;
+        table[0][0][index] = morph;
+        table[1][0][index] = octave;
+        table[0][1][index] = blend (morph);
+        table[1][1][index] = blend (octave);
+    }
+    return table;
+}
+
 void ResonatorEngine::prepare (double sampleRate)
 {
     currentSampleRate = sampleRate;
@@ -48,12 +94,17 @@ void ResonatorEngine::prepare (double sampleRate)
 }
 
 void ResonatorEngine::process (juce::AudioBuffer<float>& buffer, const ControlSnapshot& cs,
-                               SnapshotPublisher& pub, bool publish)
+                               SnapshotPublisher& pub, bool publish, juce::AudioBuffer<float>* resonantLayer)
 {
     const int numSamples  = buffer.getNumSamples();
     const int numChannels = juce::jmin (2, buffer.getNumChannels());
     if (numSamples <= 0 || numChannels <= 0)
         return;
+
+    float* layerData[2] {};
+    if (resonantLayer != nullptr)
+        for (int ch = 0; ch < numChannels; ++ch)
+            layerData[ch] = resonantLayer->getWritePointer (ch);
 
     const float nyquistLimit = (float) currentSampleRate * kNyquistGate;
     // v0.12 residual: 1 = off; 0 = everything the chain passes at unity is
@@ -75,6 +126,14 @@ void ResonatorEngine::process (juce::AudioBuffer<float>& buffer, const ControlSn
     // frequencies in one step: a GLOBAL cooldown silences every slot while the
     // banks re-target, same trick as the octave-series switch below.
     const bool firstBlock = prevNumSlots == 0;
+    const float series = clampedAmount (cs.series, 0.0f);
+    const float spreadAmount = clampedAmount (cs.spreadAmount, 1.0f);
+    if (firstBlock)
+    {
+        seriesSm = series;
+        spreadAmountSm = spreadAmount;
+        placement = makePlacementTable (seriesSm, spreadAmountSm);
+    }
     if (! firstBlock && (numSlots != prevNumSlots || harmMax != prevHarmMax))
         for (int n = 0; n < kMaxSlots; ++n)
             modeCooldown[n] = modeSwitchSamples;
@@ -130,6 +189,12 @@ void ResonatorEngine::process (juce::AudioBuffer<float>& buffer, const ControlSn
             samplesToCoeff = kCoeffUpdateBlock;
             const float alpha = 1.0f - std::exp (-(float) kCoeffUpdateBlock / (kSmoothingTauSec * (float) currentSampleRate));
             const int chainSlots = audioBandTop / kMaxHarmonics;
+            if (seriesSm != series || spreadAmountSm != spreadAmount)
+            {
+                seriesSm = smoothAmount (seriesSm, series, alpha);
+                spreadAmountSm = smoothAmount (spreadAmountSm, spreadAmount, alpha);
+                placement = makePlacementTable (seriesSm, spreadAmountSm);
+            }
 
             // glide slot base frequencies in the log domain (musically even).
             // A disabled slot (slotFreqs <= 0, or already outside the layout)
@@ -188,14 +253,10 @@ void ResonatorEngine::process (juce::AudioBuffer<float>& buffer, const ControlSn
                     activeSpread[n] = pendingSpread[n];
                 }   // cooldown expired: jump while inaudible
                 // while fading out, the bands still sound at their PRE-switch positions
-                const bool octMode = modeSwitching ? activeOctMode[n] : effAllOct[n];
-
+                const auto& ratios = placement[activeOctMode[n]][activeSpread[n]];
                 for (int h = 1; h <= kMaxHarmonics; ++h, ++band)
                 {
-                    // allOct: the overtone series becomes pure octaves; the rolloff
-                    // formula is untouched (log2(h) dB then equals exactly -N dB/oct).
-                    // Spread: every harmonic into its own octave band (see bandFreq).
-                    const float freq = bandFreq (glideFreq[n], h, octMode, activeSpread[n]);
+                    const float freq = glideFreq[n] * ratios[(size_t) (h - 1)];
 
                     // negative gains are notches by design (parameters guarantee the
                     // range): NO clamping here, a Biquad peaking cut of any depth is
@@ -295,6 +356,8 @@ void ResonatorEngine::process (juce::AudioBuffer<float>& buffer, const ControlSn
                 float x = xin;
                 for (int a = 0; a < activeCount; ++a)
                     x = chain[activeIdx[a]].process (x);
+                if (auto* layer = layerData[ch])
+                    layer[i] = x - xin;
                 // residual duck: peaking filters only shape their band regions,
                 // so (chain_out - chain_in) is the resonant excess and
                 // chain_in is the un-shaped remainder: out = excess + r * rest
@@ -318,7 +381,7 @@ void ResonatorEngine::process (juce::AudioBuffer<float>& buffer, const ControlSn
     {
         const bool slotOff = n >= numSlots || cs.slotFreqs[n] <= 0.0f;
         // same effective mode as the coefficient update (pre-switch while fading)
-        const bool octMode = activeOctMode[n];
+        const auto& ratios = placement[activeOctMode[n]][activeSpread[n]];
 
         for (int h = 1; h <= kMaxHarmonics; ++h, ++band)
         {
@@ -333,8 +396,7 @@ void ResonatorEngine::process (juce::AudioBuffer<float>& buffer, const ControlSn
                 continue;
             }
             // actual band frequency, same formula as the coefficient update
-            bs.freq   = slotOff ? 0.0f
-                                : bandFreq (glideFreq[n], h, octMode, activeSpread[n]);
+            bs.freq   = slotOff ? 0.0f : glideFreq[n] * ratios[(size_t) (h - 1)];
             bs.gainDb = bandGainDb[band];
             bs.q      = glideQ[n];
             bs.role   = n;
@@ -360,6 +422,8 @@ Snapshot ResonatorEngine::makePredictedSnapshot (const ControlSnapshot& cs, doub
         snap.noteFreqs[n] = n < cs.numSlots ? cs.slotFreqs[n] : 0.0f;
 
     const float nyq = kNyquistGate * (float) sampleRate;
+    const auto targetPlacement = makePlacementTable (clampedAmount (cs.series, 0.0f),
+                                                     clampedAmount (cs.spreadAmount, 1.0f));
     const int harmMax = juce::jlimit (1, kMaxHarmonics,
                                       juce::jmin (cs.numHarmonics, kMaxBands / juce::jlimit (1, kMaxSlots, cs.numSlots)));
     int band = 0;
@@ -367,6 +431,7 @@ Snapshot ResonatorEngine::makePredictedSnapshot (const ControlSnapshot& cs, doub
     {
         const bool slotOff = n >= cs.numSlots || cs.slotFreqs[n] <= 0.0f;
         const bool octMode = allOct || (n < kMaxNotes && perNote[n]);
+        const auto& ratios = targetPlacement[octMode][spread];
         // the Q the coefficients would use (the same formula as the coefficient
         // update) - a guessed flat q = 1.0 rendered the predicted bands as
         // wide low hills instead of the real narrow peaks
@@ -376,7 +441,7 @@ Snapshot ResonatorEngine::makePredictedSnapshot (const ControlSnapshot& cs, doub
         for (int h = 1; h <= kMaxHarmonics; ++h, ++band)
         {
             auto& bs = snap.bands[band];
-            const float freq = bandFreq (cs.slotFreqs[n], h, octMode, spread);
+            const float freq = cs.slotFreqs[n] * ratios[(size_t) (h - 1)];
             float targetGain = 0.0f;
             if (! slotOff && h <= harmMax && freq < nyq)
                 targetGain = cs.slotGainsDb[n]

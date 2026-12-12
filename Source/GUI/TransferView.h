@@ -24,17 +24,18 @@ public:
         setInterceptsMouseClicks (false, false);
     }
 
-    void update()
+    void update (bool enabled)
     {
-        const float newGr      = juce::jmax (0.0f, meters.grDb.load (std::memory_order_relaxed));
+        const float newGr      = enabled ? juce::jmax (0.0f, meters.grDb.load (std::memory_order_relaxed)) : 0.0f;
         const float newCeiling = juce::jmax (0.05f, meters.t.load (std::memory_order_relaxed));
         const float newShape   = juce::jlimit (0.0f, 1.0f, meters.shape.load (std::memory_order_relaxed));
         const float newDrive   = juce::jmax (0.0f, meters.driveGain.load (std::memory_order_relaxed));
 
         // Idle squash: values frozen -> keep the cached paths, skip the repaint.
-        if (newGr == grDb && newCeiling == ceiling && newShape == shape && newDrive == driveGain)
+        if (enabled == active && newGr == grDb && newCeiling == ceiling && newShape == shape && newDrive == driveGain)
             return;
 
+        active    = enabled;
         grDb      = newGr;
         ceiling   = newCeiling;
         shape     = newShape;
@@ -65,12 +66,14 @@ public:
         g.setColour (juce::Colour (pal.faint));      // unity diagonal (dashed)
         g.strokePath (unityPath, juce::PathStrokeType (1.0f));
 
-        g.setColour (juce::Colour (pal.red));        // ceiling +-t (dashed)
-        g.strokePath (ceilingPath, juce::PathStrokeType (1.0f));
-
-        g.setColour (juce::Colour (pal.accent));     // transfer curve
-        g.strokePath (curvePath, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved,
-                                                       juce::PathStrokeType::rounded));
+        if (active && grDb > 0.05f)
+        {
+            g.setColour (juce::Colour (pal.red).withAlpha (0.50f));
+            g.strokePath (ceilingPath, juce::PathStrokeType (1.0f));
+            g.setColour (juce::Colour (pal.accent));
+            g.strokePath (curvePath, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved,
+                                                           juce::PathStrokeType::rounded));
+        }
     }
 
 private:
@@ -132,6 +135,7 @@ private:
     }
 
     tr::SquashMeters& meters;
+    bool active = false;
     float grDb = 0.0f, ceiling = 1.0f, shape = 0.3f, driveGain = 1.0f;
     juce::Rectangle<float> plotRect;
     juce::Path curvePath, unityPath, ceilingPath;

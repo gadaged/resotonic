@@ -1,12 +1,21 @@
 ﻿#include "LookAndFeel.h"
 
 #include "LedPill.h"
+#include "ResotonicMenuFont.h"
 
 #include <cmath>
 #include <cstdint>
 
 namespace
 {
+    juce::Font menuFont (float height)
+    {
+        static const auto typeface = juce::Typeface::createSystemTypefaceFor (
+            ResotonicMenuFont::BarlowSemiCondensedRegular_ttf,
+            ResotonicMenuFont::BarlowSemiCondensedRegular_ttfSize);
+        return juce::Font { juce::FontOptions { typeface }.withHeight (height) };
+    }
+
     //==========================================================================
     // Built-in 5x7 bitmap font: one byte per row, bit 4 = leftmost column.
     // Glyph order must match kGlyphIndex below.
@@ -146,6 +155,12 @@ void TonalLookAndFeel::applyColours()
     setColour (juce::Label::textColourId,       juce::Colour (pal.muted));
     setColour (juce::Label::outlineColourId,    juce::Colour (0x00000000));
     setColour (juce::Label::backgroundColourId, juce::Colour (0x00000000));
+    setColour (juce::TextButton::buttonColourId, juce::Colour (pal.inset));
+    setColour (juce::TextButton::textColourOffId, juce::Colour (pal.text));
+    setColour (juce::TextEditor::backgroundColourId, juce::Colour (pal.plotBg));
+    setColour (juce::TextEditor::textColourId, juce::Colour (pal.text));
+    setColour (juce::TextEditor::outlineColourId, juce::Colour (pal.frame));
+    setColour (juce::TextEditor::focusedOutlineColourId, juce::Colour (pal.accent));
 
     setColour (juce::ComboBox::backgroundColourId, juce::Colour (pal.inset));
     setColour (juce::ComboBox::textColourId,       juce::Colour (pal.text));
@@ -168,7 +183,11 @@ void TonalLookAndFeel::applyColours()
 void TonalLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height,
                                          float sliderPos, float, float, juce::Slider& slider)
 {
-    const auto bounds = juce::Rectangle<float> ((float) x, (float) y, (float) width, (float) height);
+    auto bounds = juce::Rectangle<float> ((float) x, (float) y, (float) width, (float) height);
+    const auto inlineDialWidth = static_cast<float> (slider.getProperties().getWithDefault ("trInlineDialWidth", 0));
+    if (inlineDialWidth > 0.0f)
+        bounds = bounds.withWidth (juce::jmin (bounds.getWidth(), inlineDialWidth));
+
     const auto centre = bounds.getCentre();
     const float radius = juce::jmin (bounds.getWidth(), bounds.getHeight()) * 0.5f - 2.5f;
     const float dim = slider.isEnabled() ? 1.0f : 0.4f;
@@ -372,6 +391,24 @@ void TonalLookAndFeel::drawPixelText (juce::Graphics& g, const juce::Component& 
 }
 
 //==============================================================================
+juce::Font TonalLookAndFeel::getComboBoxFont (juce::ComboBox& box)
+{
+    return menuFont (juce::jmin (16.0f, (float) box.getHeight() * 0.85f));
+}
+
+juce::Font TonalLookAndFeel::getPopupMenuFont()
+{
+    return menuFont (16.0f);
+}
+
+void TonalLookAndFeel::positionComboBoxText (juce::ComboBox& box, juce::Label& label)
+{
+    auto bounds = box.getLocalBounds().reduced (5, 1);
+    bounds.removeFromRight (14);
+    label.setBounds (bounds);
+    label.setFont (getComboBoxFont (box));
+}
+
 void TonalLookAndFeel::drawComboBox (juce::Graphics& g, int width, int height, bool,
                                      int, int, int, int, juce::ComboBox& box)
 {
@@ -406,12 +443,12 @@ void TonalLookAndFeel::drawLabel (juce::Graphics& g, juce::Label& label)
 {
     const auto font = label.getFont();
     const float dim = label.isEnabled() ? 1.0f : 0.4f;
-
+    const bool valueLabel = static_cast<int> (label.getProperties().getWithDefault ("trValueText", 0)) != 0;
     // Labels marked with a property resolve their colour from the live palette
     // (knob value readouts / faint hints), so a theme switch needs no per-label
     // bookkeeping; everything else uses the (theme-applied) Label colour.
     auto colour = label.findColour (juce::Label::textColourId);
-    if (static_cast<int> (label.getProperties().getWithDefault ("trValueText", 0)) != 0)
+    if (valueLabel)
         colour = juce::Colour (pal.value);
     else if (static_cast<int> (label.getProperties().getWithDefault ("trFaintText", 0)) != 0)
         colour = juce::Colour (pal.faint);
@@ -513,7 +550,9 @@ void TonalLookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleButton& 
         }
         else
         {
-            const auto pill = bounds.removeFromRight (34.0f);
+            const auto captionWidth = pixelTextWidth (caption, 1.0f);
+            const auto pillWidth = juce::jlimit (14.0f, 34.0f, bounds.getWidth() - captionWidth - 4.0f);
+            const auto pill = bounds.removeFromRight (pillWidth);
             drawLedPill (g, pal, pill, t, dim);
             drawPixelTextCentred (g, button, bounds, caption, 1.0f,
                                   juce::Colour (pal.muted)

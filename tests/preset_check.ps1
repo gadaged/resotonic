@@ -17,10 +17,10 @@ $expected = @(
     }
 )
 $expected = @($expected | Sort-Object -Unique)
-if ($expected.Count -ne 53) { throw "Expected 53 parameter IDs, got $($expected.Count)" }
+if ($expected.Count -ne 61) { throw "Expected 61 parameter IDs, got $($expected.Count)" }
 
 $presets = @(Get-ChildItem (Join-Path $ProjectRoot 'Source/Presets/Data') -Filter '*.xml')
-if ($presets.Count -ne 40) { throw "Expected 40 factory presets, got $($presets.Count)" }
+if ($presets.Count -ne 43) { throw "Expected 43 factory presets, got $($presets.Count)" }
 $active = 0
 foreach ($preset in $presets) {
     [xml]$doc = Get-Content -Raw $preset.FullName
@@ -38,4 +38,4 @@ foreach ($preset in $presets) {
     $active += [int]$parameters.filterOn
 }
 if ($active -ne 11) { throw "Expected 11 enabled factory filters, got $active" }
-Write-Host 'PASS: 40 presets, 53 parameters each, 11 filters enabled'
+Write-Host 'PASS: 43 presets, 61 parameters each, 11 filters enabled'

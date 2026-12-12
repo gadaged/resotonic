@@ -28,7 +28,14 @@ public:
 
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override                  { return true; }
-    const juce::String getName() const override      { return "Resotonic"; }
+    const juce::String getName() const override
+    {
+#ifdef JucePlugin_Name
+        return JucePlugin_Name;
+#else
+        return "Resotonic";
+#endif
+    }
     bool acceptsMidi() const override                { return true; }
     bool producesMidi() const override               { return false; }
     bool isMidiEffect() const override               { return false; }
@@ -65,13 +72,17 @@ public:
     tr::SquashMeters&      getSquashMeters()       { return squashMeters; }
     tr::FollowInfo&        getFollowInfo()         { return followInfo; }
     tr::CrushScopePublisher& getCrushScope()       { return crushScope; }
+    float getTunedCrushRate() const noexcept { return tunedCrushRate.load (std::memory_order_relaxed); }
     tr::PresetManager&     getPresetManager()      { return presetManager; }
 
 private:
     void removeHeldNote (int note, int channel) noexcept;
     void processSegment (juce::AudioBuffer<float>& buffer, const float* const* sidechain,
                          int sidechainChannels, int followIdx, int targetIdx, int syncIdx,
-                         bool finalSegment, bool noteOnHit, double bpm, double ppq, bool playheadValid);
+                         bool finalSegment, bool noteOnHit, double bpm, double ppq,
+                         bool playheadValid, bool transportPlaying);
+    void processTremolo (juce::AudioBuffer<float>& buffer, int latency, double bpm,
+                         double ppq, bool transportPlaying) noexcept;
     void publishLevels (const juce::AudioBuffer<float>& buffer, int numChannels) noexcept;
     float delayDry (int channel, float input, int latency) noexcept;
     bool handleMidi (const juce::MidiMessageMetadata& meta) noexcept;
@@ -120,8 +131,11 @@ private:
     std::atomic<float>* releaseParam    = nullptr;
     std::atomic<float>* crushBitsParam  = nullptr;
     std::atomic<float>* crushRateParam  = nullptr;
+    std::atomic<float>* crushTuneParam = nullptr;
+    std::atomic<float>* crushDifferenceParam = nullptr;
     std::atomic<float>* crushMixParam   = nullptr;
     std::atomic<float>* crushPosParam   = nullptr;
+    std::atomic<float>* crushNotesParam = nullptr;
     std::atomic<float>* filterTypeParam = nullptr;
     std::atomic<float>* filterOnParam   = nullptr;
     std::atomic<float>* filterFreqParam = nullptr;
@@ -134,16 +148,22 @@ private:
     std::atomic<float>* squashOnParam   = nullptr;
     std::atomic<float>* crushOnParam    = nullptr;
     std::atomic<float>* harmSpreadParam = nullptr;
+    std::atomic<float>* seriesParam = nullptr;
+    std::atomic<float>* spreadAmountParam = nullptr;
     std::atomic<float>* autoGainParam   = nullptr;
+    std::atomic<float>* tremoloOnParam = nullptr;
+    std::atomic<float>* tremoloRateParam = nullptr;
+    std::atomic<float>* tremoloDepthParam = nullptr;
 
     tr::ResonatorEngine engine;
     tr::SquashEngine squash;
-    tr::BitCrushEngine crushPre, crushPost;
+    tr::BitCrushEngine crushPre, crushPost, crushNotes;
     tr::ToneFilterEngine toneFilter;
     tr::PitchFollowEngine pitchFollow;
     double runSampleRate = 48000.0;       // rate the engines were prepared for (guarded, see prepareToPlay)
 
     juce::AudioBuffer<float> dryBuffer;      // raw input kept aside for the wet/dry mix
+    juce::AudioBuffer<float> resonantLayer;  // output of the resonator minus its input
     // dry-path delay ring: aligns the global mix with the squash oversampling latency
     static constexpr int kDryDelayCap = 64;  // power of two; real latency is ~4-16 samples
     float dryDelay[2][kDryDelayCap] = {};
@@ -151,6 +171,8 @@ private:
     bool wasBypassed = false;
     juce::AudioBuffer<float> followMono;     // mono downmix tap for the audio pitch follower
     juce::SmoothedValue<float> mixGain, outputGain, bypassRecovery;
+    double tremoloPhase = 0.0;
+    float tremoloReduction = 0.0f, tremoloSmoothing = 0.0f;
     // Auto Gain compares delay-aligned powers on a continuous time base.
     float autoTrimLin = 1.0f, autoTrimTargetLin = 1.0f;
     float autoTrimAlpha = 0.0f, autoPowerAlpha = 0.0f;
@@ -193,6 +215,7 @@ private:
     tr::SquashMeters squashMeters;
     tr::FollowInfo followInfo;
     tr::CrushScopePublisher crushScope;      // input/crushed mini-scope for the GUI
+    std::atomic<float> tunedCrushRate { 0.0f };
     tr::CrushScopeFrame crushFrame;          // rolling 160-sample windows, assembled per block
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (TonalResonatorAudioProcessor)

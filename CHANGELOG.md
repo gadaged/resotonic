@@ -3,6 +3,21 @@
 All notable changes to Resotonic. The project follows semver-ish `MAJOR.MINOR.PATCH`
 where MINOR bumps are feature releases (the `VERSION` file drives `project()`).
 
+## [0.22.0]
+
+- Added tempo-synced Tremolo and three presets for bass, lead and drums.
+- Added Bitcrush Difference, Notes Only and Follow.
+- Improved Follow Audio on short monophonic notes. Follow MIDI has an incoming-note indicator.
+- Show double accidentals in chord names, including Bbb in C Dim7.
+- Place the transfer curve beneath the Squash controls.
+- Adjust Series and Spread in the Resonator panel. The preset picker and parameter menus use an embedded font.
+
+## [0.21.0]
+
+- Save and recall your own presets from the Preset menu.
+- Series and Spread Amount shape overtone placement in the Resonator.
+- Knob readouts use a stronger value style.
+
 ## [0.20.2]
 
 - **Host and transport**. Oversized blocks are processed in prepared-size segments.

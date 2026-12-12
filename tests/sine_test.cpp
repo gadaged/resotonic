@@ -740,8 +740,8 @@ int main()
         // contract: parameters only ever append at the end - v0.9 target,
         // v0.12 residual, v0.18 harmSpread/autoGain, v0.20 keyAccidental+filterOn;
         // all earlier ids keep their indices
-        report ("parameter count == 53 (v0.20)",
-                proc.getParameters().size() == 53,
+        report ("parameter count == 61",
+                proc.getParameters().size() == 61,
                 "count=" + std::to_string (proc.getParameters().size()));
         report ("ids: invert + diatonic gone, target present",
                 proc.apvts.getParameter ("invert") == nullptr
@@ -806,8 +806,7 @@ int main()
                 "pc={" + std::to_string (pcD7[0]) + "," + std::to_string (pcD7[1]) + ","
                     + std::to_string (pcD7[2]) + "," + std::to_string (pcD7[3]) + "}");
 
-        // v0.8: FollowInfo.midiIdleMs - 9999 without MIDI, small after any
-        // MIDI message (here: a CC, note activity is not required)
+        // The MIDI indicator tracks notes. CC alone does not light it.
         {
             TonalResonatorAudioProcessor proc2;
             proc2.prepareToPlay (kFs, kBlock);
@@ -819,10 +818,15 @@ int main()
             juce::MidiBuffer cc;
             cc.addEvent (juce::MidiMessage::controllerEvent (1, 64, 64), 0);
             proc2.processBlock (buf2, cc);
-            const int idleAfter = proc2.getFollowInfo().midiIdleMs.load();
-            report ("midiIdleMs: 9999 idle, small after any MIDI",
-                    idleBefore == 9999 && idleAfter >= 0 && idleAfter <= 100,
-                    "before=" + std::to_string (idleBefore) + ", after=" + std::to_string (idleAfter));
+            const int idleAfterCC = proc2.getFollowInfo().midiIdleMs.load();
+            juce::MidiBuffer noteOn;
+            noteOn.addEvent (juce::MidiMessage::noteOn (1, 60, 0.8f), 91);
+            proc2.processBlock (buf2, noteOn);
+            const int idleAfterNote = proc2.getFollowInfo().midiIdleMs.load();
+            report ("midiIdleMs: lights on note-on, ignores CC",
+                    idleBefore == 9999 && idleAfterCC == 9999 && idleAfterNote >= 0 && idleAfterNote <= 100,
+                    "idle=" + std::to_string (idleBefore) + ", CC=" + std::to_string (idleAfterCC)
+                        + ", note=" + std::to_string (idleAfterNote));
         }
 
         // v0.8 migration, legacy states only since 0.20.1: chord index 9 was
@@ -2237,7 +2241,7 @@ int main()
             "C E G Bb",    // 7
             "C Eb G Bb",   // m7
             "C E G B",     // maj7
-            "C Eb Gb A",   // Dim7 (seventh pc 9 falls back to the natural A)
+            "C Eb Gb Bbb", // Dim7
             "C E G D",     // add9
             "C Eb G D"     // m add9
         };
@@ -2246,7 +2250,7 @@ int main()
             "C# E G#",     // Minor
             "C# E# G#",    // Major
             "C# E G",      // Dim
-            "C# E# A",     // Aug (fifth pc 9 falls back to the natural A)
+            "C# E# G##",   // Aug
             "C# D# G#",    // Sus2
             "C# F# G#",    // Sus4
             "C# E# G# B",  // 7

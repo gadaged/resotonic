@@ -3,6 +3,19 @@
 namespace tr
 {
 
+float BitCrushEngine::HoldClock::capture (float input, float increment) noexcept
+{
+    phase += increment;
+    if (phase >= 1.0f)
+    {
+        phase -= 1.0f;
+        if (phase >= 1.0f)
+            phase = std::fmod (phase, 1.0f);
+        held = input;
+    }
+    return held;
+}
+
 void BitCrushEngine::prepare (double sampleRate, int maxBlockSize)
 {
     juce::ignoreUnused (maxBlockSize);
@@ -11,19 +24,39 @@ void BitCrushEngine::prepare (double sampleRate, int maxBlockSize)
 
     bitsSm = bitsT;
     rateSm = rateT;
+    differenceSm = differenceT;
     mixSm = 0.0f;                        // start bypassed: click-free engagement
     for (int ch = 0; ch < 2; ++ch)
     {
-        held[ch] = 0.0f;
-        holdPhase[ch] = 0.0f;
+        classic[ch].reset();
+        lower[ch].reset();
+        upper[ch].reset();
     }
 }
 
-void BitCrushEngine::setParams (float bits, float rateHz, float mix)
+void BitCrushEngine::setParams (float bits, float rateHz, float mix, bool difference)
 {
     bitsT = juce::jlimit (1.0f, 16.0f, bits);
-    rateT = juce::jlimit (500.0f, 48000.0f, rateHz);
+    rateT = juce::jlimit (kMinRateHz, kMaxRateHz, rateHz);
     mixT  = juce::jlimit (0.0f, 1.0f, mix);
+    differenceT = difference ? 1.0f : 0.0f;
+}
+
+float BitCrushEngine::tuneRateToRoot (float rateHz, float rootHz, double sampleRate) noexcept
+{
+    const double upper = std::min<double> (sampleRate, kMaxRateHz);
+    if (! std::isfinite (rateHz) || rateHz <= 0.0f || ! std::isfinite (rootHz) || rootHz <= 0.0f
+        || ! std::isfinite (sampleRate) || upper < kMinRateHz)
+        return rateHz;
+
+    const double lowest = std::ceil (std::log2 ((double) kMinRateHz / rootHz));
+    const double highest = std::floor (std::log2 (upper / rootHz));
+    if (lowest > highest)
+        return rateHz;
+
+    // Choose the closest octave to the Rate knob on a logarithmic scale.
+    const double wanted = std::round (std::log2 ((double) rateHz / rootHz));
+    return std::ldexp (rootHz, (int) juce::jlimit (lowest, highest, wanted));
 }
 
 void BitCrushEngine::process (juce::AudioBuffer<float>& buffer)
@@ -41,12 +74,17 @@ void BitCrushEngine::process (juce::AudioBuffer<float>& buffer)
     // 0.98*fs gate is unreachable and the stage would never be transparent,
     // so cap the threshold at the knob maximum.
     const float transparentRate = juce::jmin (fsF * 0.98f, 47999.0f);
+    const float maxDifferenceRate = juce::jmin (fsF, kMaxRateHz);
+    constexpr float split = 500.0f / 5200.0f; // 4700 and 5700 Hz at the demo setting
 
     for (int i = 0; i < numSamples; ++i)
     {
         bitsSm += aSm * (bitsT - bitsSm);
         rateSm += aSm * (rateT - rateSm);
         mixSm  += aSm * (mixT - mixSm);
+        differenceSm += aSm * (differenceT - differenceSm);
+        if (std::abs (differenceSm - differenceT) < kMixGate)
+            differenceSm = differenceT;
         if (mixT == 0.0f && mixSm < kMixGate)
             mixSm = 0.0f;                // flush the decay path (no denormals)
 
@@ -56,38 +94,43 @@ void BitCrushEngine::process (juce::AudioBuffer<float>& buffer)
         // hard step from the quantised to the clean signal (audible click).
         // The smoothed quantiser step is inaudible long before bitsSm
         // reaches 15, so the handover stays click-free in both directions.
-        const bool bypass = mixSm < kMixGate || (bitsSm >= 15.0f && rateSm >= transparentRate);
+        const bool hasMix = mixSm >= kMixGate;
+        const bool useClassic = hasMix && (bitsSm < 15.0f || rateSm < transparentRate);
+        const bool useDifference = hasMix && differenceSm > 0.0f;
 
         // quantiser step is channel-independent: derive it once per sample
-        const float halfLevels = bypass ? 0.0f : std::exp2 (bitsSm - 1.0f);
+        const float halfLevels = useClassic || useDifference ? std::exp2 (bitsSm - 1.0f) : 1.0f;
+        const auto quantise = [halfLevels] (float value)
+        {
+            return std::floor (value * halfLevels + 0.5f) / halfLevels;
+        };
+        const float classicIncrement = rateSm / fsF;
+        const float lowerIncrement = useDifference ? juce::jmin (maxDifferenceRate, rateSm * (1.0f - split)) / fsF : 0.0f;
+        const float upperIncrement = useDifference ? juce::jmin (maxDifferenceRate, rateSm * (1.0f + split)) / fsF : 0.0f;
 
         for (int ch = 0; ch < numChannels; ++ch)
         {
             const float x = chPtr[ch][i];
-            float y = x;
+            float classicChange = 0.0f;
+            if (useClassic)
+                classicChange = quantise (classic[ch].capture (x, classicIncrement)) - x;
+            else
+                classic[ch].reset (x);
 
-            if (! bypass)
+            float differenceChange = 0.0f;
+            if (useDifference)
             {
-                holdPhase[ch] += rateSm / fsF;
-                if (holdPhase[ch] >= 1.0f)
-                {
-                    holdPhase[ch] -= 1.0f;
-                    if (holdPhase[ch] >= 1.0f)   // rate > fs: wrap the excess so the state stays bounded
-                        holdPhase[ch] = std::fmod (holdPhase[ch], 1.0f);
-                    held[ch] = x;
-                }
-
-                // symmetric quantisation: round(x * levels/2) / (levels/2)
-                const float q = std::floor (held[ch] * halfLevels + 0.5f) / halfLevels;
-                y = x + mixSm * (q - x);
+                const float a = quantise (lower[ch].capture (x, lowerIncrement));
+                const float b = quantise (upper[ch].capture (x, upperIncrement));
+                differenceChange = 0.78f * (a - b);
             }
             else
             {
-                held[ch] = x;            // keep the hold state warm for re-entry
-                holdPhase[ch] = 0.0f;
+                lower[ch].reset (x);
+                upper[ch].reset (x);
             }
 
-            chPtr[ch][i] = y;
+            chPtr[ch][i] = x + mixSm * (classicChange + differenceSm * (differenceChange - classicChange));
         }
     }
 }

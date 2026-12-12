@@ -4,13 +4,13 @@
 #include <memory>
 
 // Thin rotary knob wrapper: bitmap-font caption (pixel size 1) drawn by the
-// component itself, optional value readout in the regular font (M/L, kept for
-// readability). All rotary drawing lives in TonalLookAndFeel; arc and pointer
+// component itself and an optional value readout. The inline variant keeps
+// both to the right of a smaller dial. Rotary drawing lives in TonalLookAndFeel; arc and pointer
 // share the fixed trgui::kKnob* sweep.
 class Knob : public juce::Component, private juce::Slider::Listener
 {
 public:
-    enum class Size { S, M, L };
+    enum class Size { S, M, L, Inline };
 
     Knob (const juce::String& labelText, Size knobSize = Size::M);
     ~Knob() override;
@@ -56,8 +56,10 @@ private:
     static constexpr int captionRowHeight = 9;   // 7 px bitmap glyphs + 2 px padding
     static constexpr int valueRowHeight   = 12;
 
+    static constexpr int inlineDialWidth = 26;
+
     juce::Slider slider { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox };
-    juce::Label valueLabel;   // M/L only: live value text (regular font)
+    juce::Label valueLabel;
     juce::String captionText;
     juce::String suffix;
     juce::AudioProcessorParameter* parameter = nullptr;   // host context menu (v0.13)

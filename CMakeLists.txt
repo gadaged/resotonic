@@ -32,11 +32,19 @@ if(WIN32)
     list(APPEND RESOTONIC_COPY_ARGS VST3_COPY_DIR "$ENV{LOCALAPPDATA}/Programs/Common/VST3")
 endif()
 
+option(RESOTONIC_TEXTURE_PREVIEW "Build the Bitcrush texture preview with a separate plugin name and ID" OFF)
+set(RESOTONIC_PRODUCT_NAME "Resotonic")
+set(RESOTONIC_PLUGIN_CODE Rstn)
+if(RESOTONIC_TEXTURE_PREVIEW)
+    set(RESOTONIC_PRODUCT_NAME "Resotonic Texture Preview")
+    set(RESOTONIC_PLUGIN_CODE Rtxr)
+endif()
+
 juce_add_plugin(Resotonic
-    PRODUCT_NAME "Resotonic"
+    PRODUCT_NAME "${RESOTONIC_PRODUCT_NAME}"
     COMPANY_NAME "gadaged"
     PLUGIN_MANUFACTURER_CODE Gdgd
-    PLUGIN_CODE Rstn
+    PLUGIN_CODE ${RESOTONIC_PLUGIN_CODE}
     FORMATS ${RESOTONIC_FORMATS}
     VST3_CATEGORIES Fx
     IS_SYNTH FALSE
@@ -87,7 +95,15 @@ juce_add_binary_data(ResotonicPresets SOURCES
     Source/Presets/Data/PixelKick.xml
     Source/Presets/Data/BrickWall.xml
     Source/Presets/Data/SoftTape.xml
-    Source/Presets/Data/BassPump.xml)
+    Source/Presets/Data/BassPump.xml
+    Source/Presets/Data/TremoloBass.xml
+    Source/Presets/Data/TremoloLead.xml
+    Source/Presets/Data/TremoloDrums.xml)
+
+juce_add_binary_data(ResotonicMenuFont
+    HEADER_NAME ResotonicMenuFont.h
+    NAMESPACE ResotonicMenuFont
+    SOURCES Source/GUI/Fonts/BarlowSemiCondensed-Regular.ttf)
 
 target_sources(Resotonic PRIVATE
     Source/PluginProcessor.cpp
@@ -120,6 +136,7 @@ target_link_libraries(Resotonic
         juce::juce_audio_utils
         juce::juce_dsp
         ResotonicPresets
+        ResotonicMenuFont
     PUBLIC
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags
