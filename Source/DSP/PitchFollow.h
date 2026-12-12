@@ -43,7 +43,8 @@ public:
     void reset() noexcept;
 
     // Feed the raw input mono downmix (the pre-crush/pre-filter tap).
-    void process (const float* mono, int numSamples) noexcept;
+    // The preview can confirm a clean new pitch during the current lock.
+    void process (const float* mono, int numSamples, bool fastLegato = false) noexcept;
 
     // Pitch class 0..11 of the locked note, -1 while silent or not locked yet.
     int getPitchClass() const noexcept { return activePc; }
@@ -93,7 +94,7 @@ public:
     bool isActive() const noexcept { return activePc >= 0; }
 
 private:
-    void runDetection() noexcept;
+    void runDetection (bool fastLegato) noexcept;
 
     // NSDF core (float sums: plenty for pitch tracking) over lags [lo, hi];
     // fills nsdf[] and returns the global maximum in that range

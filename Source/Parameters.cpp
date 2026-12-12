@@ -194,7 +194,47 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     layout.add (std::make_unique<AudioParameterBool> (
         ParameterID { ids::filterOn, 1 }, "Filter On", false));
 
+    addFloat (ids::seriesPos, "Series", NormalisableRange<float> (0.0f, 100.0f, 1.0f), 0.0f,
+              FloatAttrs().withLabel (" %"));
+    addFloat (ids::spreadAmt, "Spread Amount", NormalisableRange<float> (0.0f, 100.0f, 1.0f), 100.0f,
+              FloatAttrs().withLabel (" %"));
+    layout.add (std::make_unique<AudioParameterBool> (
+        ParameterID { ids::crushTune, 1 }, "Bitcrush Follow", false));
+    layout.add (std::make_unique<AudioParameterBool> (
+        ParameterID { ids::crushDifference, 1 }, "Bitcrush Clock Difference", false));
+    layout.add (std::make_unique<AudioParameterBool> (
+        ParameterID { ids::crushNotes, 1 }, "Bitcrush Notes Only", false));
+    layout.add (std::make_unique<AudioParameterBool> (
+        ParameterID { ids::tremoloOn, 1 }, "Tremolo On", false));
+    layout.add (std::make_unique<AudioParameterChoice> (
+        ParameterID { ids::tremoloRate, 1 }, "Tremolo Rate",
+        StringArray { "1/2", "1/4", "1/8", "1/16", "1/8T" }, 2));
+    addFloat (ids::tremoloDepth, "Tremolo Depth", NormalisableRange<float> (0.0f, 100.0f, 1.0f),
+              50.0f, FloatAttrs().withLabel (" %"));
+
     return layout;
+}
+
+void addMissingParameterDefaults (juce::ValueTree& state)
+{
+    const auto addIfMissing = [&state] (const char* id, float value)
+    {
+        if (state.getChildWithProperty ("id", id).isValid())
+            return;
+
+        juce::ValueTree parameter ("PARAM");
+        parameter.setProperty ("id", id, nullptr);
+        parameter.setProperty ("value", value, nullptr);
+        state.appendChild (parameter, nullptr);
+    };
+    addIfMissing (ids::seriesPos, 0.0f);
+    addIfMissing (ids::spreadAmt, 100.0f);
+    addIfMissing (ids::crushTune, 0.0f);
+    addIfMissing (ids::crushDifference, 0.0f);
+    addIfMissing (ids::crushNotes, 0.0f);
+    addIfMissing (ids::tremoloOn, 0.0f);
+    addIfMissing (ids::tremoloRate, 2.0f);
+    addIfMissing (ids::tremoloDepth, 50.0f);
 }
 
 } // namespace tr

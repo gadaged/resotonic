@@ -124,47 +124,6 @@ public:
 };
 
 //==============================================================================
-// Tiny filled bar visualising the squash envelope (0..1). update() (editor
-// timer) repaints only when the envelope value actually moved; paint() stays
-// stateless and reads the atomic directly.
-class GraphicalEnvBar : public juce::Component
-{
-public:
-    explicit GraphicalEnvBar (tr::SquashMeters& metersRef) : meters (metersRef) {}
-
-    void update()
-    {
-        const float v = juce::jlimit (0.0f, 1.0f, meters.env.load (std::memory_order_relaxed));
-        if (v != lastEnv)
-        {
-            lastEnv = v;
-            repaint();
-        }
-    }
-
-    void paint (juce::Graphics& g) override
-    {
-        const auto& pal = trgui::pal (*this);
-        auto r = getLocalBounds().toFloat();
-        g.setColour (juce::Colour (pal.inset));
-        g.fillRoundedRectangle (r, 3.0f);
-
-        const float v = juce::jlimit (0.0f, 1.0f, meters.env.load (std::memory_order_relaxed));
-        if (v > 0.005f)
-        {
-            g.setColour (juce::Colour (pal.accent));
-            g.fillRoundedRectangle (r.removeFromLeft (r.getWidth() * v), 3.0f);
-        }
-    }
-
-private:
-    tr::SquashMeters& meters;
-    float lastEnv = -1.0f;
-
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (GraphicalEnvBar)
-};
-
-//==============================================================================
 // MIDI-follow indicator: pitch class of each resonator slot, coloured per role,
 // laid out as a 2x2 grid (root / 3rd on top, 5th / 7th below). An unused slot
 // (nothing followed yet, or the 7th of a triad) shows a dimmed dash. update()
@@ -219,6 +178,7 @@ public:
                            const juce::String& n2, const juce::String& n3) noexcept
         {
             nameText[0] = n0; nameText[1] = n1; nameText[2] = n2; nameText[3] = n3;
+            repaint();
         }
 
     private:
@@ -248,20 +208,15 @@ public:
     // v0.19: the editor builds the grouped preset menu (families as section
     // headings); the popup flows into 3 columns instead of one long strip
     std::function<void (juce::PopupMenu&)> fillMenu;
+    std::function<void (int)> pickPreset;
 
     void resized() override
     {
         juce::ComboBox::resized();
-        // v0.20: the stock combo text label hugs the left border AND is created
-        // lazily by lookAndFeelChanged - after setSelectedId ran, so its text
-        // would stay empty forever. Shift the base bounds right for a small
-        // left inset and sync the text from the current selection.
-        for (auto* c : getChildren())
-            if (auto* l = dynamic_cast<juce::Label*> (c))
-            {
-                l->setBounds (l->getBounds().translated (4, 0));
-                l->setText (getText(), juce::dontSendNotification);
-            }
+        // The themed combo label may be created after the preset selection.
+        for (auto* child : getChildren())
+            if (auto* textLabel = dynamic_cast<juce::Label*> (child))
+                textLabel->setText (getText(), juce::dontSendNotification);
     }
 
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& wheel) override
@@ -285,7 +240,7 @@ public:
                                 .withTargetComponent (this)
                                 .withMinimumNumColumns (3)
                                 .withMaximumNumColumns (3),
-                            [safe = juce::Component::SafePointer<juce::ComboBox> (this)] (int result)
+                            [safe = juce::Component::SafePointer<PresetBox> (this)] (int result)
                             {
                                 if (safe == nullptr)
                                     return;
@@ -295,12 +250,18 @@ public:
                                 // wheel stepping, guarded by isPopupActive)
                                 // never works again
                                 safe->hidePopup();
-                                if (result > 0)
-                                    safe->setSelectedId (result, juce::sendNotificationAsync);
+                                if (result > 0 && safe->pickPreset != nullptr)
+                                    safe->pickPreset (result - 1);
                             });
     }
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PresetBox)
+};
+
+class EditorPopup : public juce::Component
+{
+public:
+    void paint (juce::Graphics&) override;
 };
 
 //==============================================================================
@@ -323,6 +284,10 @@ private:
     void updateScaleEnableState (bool force = false);
     void updateNotesEnableState (bool force = false);
     void syncPresetSelection();
+    void rebuildPresetItems();
+    void selectPreset (int index);
+    void openSavePreset();
+    void savePreset();
     // v0.20: the key NOTE/SIGN pair <-> chromatic root parameter
     void syncKeyFromUi();
     void syncKeyUI();
@@ -343,12 +308,7 @@ private:
     // ("accentName"); resolves the stored state to a current table index.
     int  resolveAccentFromState() const;
 
-    // CHORD SOURCE (v0.10): the MIDI follow mode is cut from the UI, the 3-choice
-    // parameter stays. The combo maps Off/Audio onto parameter indices 0/2.
-    void applyChordSourceSelection();
-    void syncChordSource();
-
-    // CHORD template combo: written manually like the chord source combo - with
+    // CHORD template combo: written manually - with
     // 9 items against the 10-choice parameter a ComboBoxAttachment would map
     // through the normalized value and distort every chord from Sus2 upwards.
     void applyChordSelection();
@@ -362,6 +322,12 @@ private:
     PixelTitle titleLabel;
     juce::Label subtitleLabel;
     PresetBox presetBox;
+    juce::DrawablePath presetDirty;
+    juce::TextButton savePresetButton { "Save" };
+    EditorPopup savePresetPanel;
+    juce::Label saveTitle, saveError;
+    juce::TextEditor presetName;
+    juce::TextButton confirmPresetSave { "Save" }, cancelPresetSave { "Cancel" };
     LedPill presetPrevButton { "<" };   // preset stepping pills flanking the combo
     LedPill presetNextButton { ">" };
     ThemeToggle themeToggle { lnf };
@@ -373,6 +339,7 @@ private:
     // HARMONY
     juce::ComboBox keyBox, targetBox, scaleBox, chordBox, followBox;   // follow: Off / Audio (UI)
     juce::ComboBox keySpellBox;   // v0.20: key/chord accidental spelling (Auto / Sharps / Flats)
+    juce::Label midiActivity;
     juce::Label followLabel;      // pixel caption above the chord source combo
     juce::Label scaleLabel;       // pixel caption above the scale combo (beside CHORD SOURCE)
     Knob octaveKnob { "OCTAVE", Knob::Size::M };
@@ -397,6 +364,8 @@ private:
     Knob residualKnob  { "RESIDUAL",  Knob::Size::M };
     LedPill allOctButton;   // LED toggle with slide animation
     LedPill harmSpreadButton;   // v0.18: every harmonic into its own octave band
+    Knob seriesKnob      { "SERIES", Knob::Size::Inline };
+    Knob spreadAmountKnob { "SPREAD", Knob::Size::Inline };
 
     // SQUASH (4x2 knob grid: 7 knobs, envelope bar in the last cell)
     juce::ComboBox syncBox, rateBox;
@@ -409,12 +378,14 @@ private:
     Knob biasKnob    { "BIAS",    Knob::Size::M };
     LedPill squashOnButton;   // LED toggle in the section title
     LedPill filterOnButton;   // v0.20: the FILTER on switch (the "Off" combo entry is gone)
-    GraphicalEnvBar envBar;
 
     // OUTPUT
     Knob mixKnob    { "MIX",    Knob::Size::L };
     Knob outputKnob { "OUTPUT", Knob::Size::L };
     LedPill autoGainButton;   // v0.18: match wet loudness to the dry input
+    Knob tremoloRateKnob { "RATE", Knob::Size::M };
+    Knob tremoloDepthKnob { "DEPTH", Knob::Size::M };
+    LedPill tremoloOnButton;
 
     // Row 2: FILTER / BITCRUSH / SQUASH scope
     juce::ComboBox filterTypeBox;
@@ -425,6 +396,9 @@ private:
     Knob crushMixKnob   { "MIX",  Knob::Size::M };
     LedPill crushOnButton;    // LED toggle in the section title
     LedPill crushPosButton;   // LED PRE/POST switch (captions both sides)
+    LedPill crushNotesButton { "NOTES ONLY" }, crushDifferenceButton { "DIFFERENCE" };
+    LedPill crushTuneButton { "FOLLOW" };
+    juce::Label tunedRateLabel;
     TransferView transferView;
     CrushScopeView crushScopeView;   // mini bitcrush scope (publisher set in the ctor)
 
@@ -436,15 +410,15 @@ private:
 
     // Attachments must come after the controls they bind. Knob parameters are
     // bound by Knob::attach() itself; only combos and bare buttons are here.
-    // The chord source and chord template combos are filled/written manually
-    // (see applyChordSourceSelection / applyChordSelection); the key NOTE/SIGN
-    // pair too (v0.20 - the pair maps onto the chromatic root parameter).
+    // The chord template and key NOTE/SIGN combos map manually to their
+    // parameters because their item indices differ.
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment>
-        targetAttachment, scaleAttachment,
-        syncAttachment, rateAttachment;   // filterType is manual - see above
+        targetAttachment, scaleAttachment, followAttachment,
+        syncAttachment, rateAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>
         allOctAttachment, harmSpreadAttachment, squashOnAttachment, crushOnAttachment,
-        crushPosAttachment, autoGainAttachment;
+        crushPosAttachment, crushNotesAttachment, crushTuneAttachment, crushDifferenceAttachment, autoGainAttachment,
+        tremoloOnAttachment;
     std::unique_ptr<juce::ParameterAttachment> filterOnAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>
         allOctNoteAttachments[4];
@@ -454,10 +428,6 @@ private:
     std::atomic<float>* followParam = nullptr;
     std::atomic<float>* targetParam = nullptr;
     bool applyingPreset = false;
-    // Last preset index reflected in presetBox by syncPresetSelection(); the
-    // timer only touches the combo when PresetManager::getCurrentPreset()
-    // differs from this, so it never clobbers a fresh user pick.
-    int lastSyncedPreset = -1;
     // Cached 7th-chord state for updateNotesEnableState(); starts "on" because
     // the constructor builds the 7TH column lit, so the first update applies
     // the dimming for a triad instead of early-returning.
@@ -465,10 +435,12 @@ private:
     // Cached enable-state inputs (timer-guarded so nothing churns at 30 Hz).
     bool notesChordTarget = true;
     int lastTarget = -1;
-    // Cached (root, chord) of the last built note-name spellings; -1 forces
+    // Cached inputs of the last built note-name spellings; -1 forces
     // the first build (the spellings are juce::Strings - rebuild only on change).
     int notesCachedRootPc = -1;
     int notesCachedChord = -1;
+    int notesCachedDegree = -2;
+    int notesCachedScale = -1;
     int notesCachedAcc = -1;      // v0.20: key-spelling override index (rebuilds the names too)
     // Cached (chordTarget, followIdx>0) pair for updateScaleEnableState(),
     // packed as 2*chordTarget + hasFollow; -1 forces the first application.

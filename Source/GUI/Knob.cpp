@@ -16,8 +16,16 @@ Knob::Knob (const juce::String& labelText, Size knobSize)
 
     captionText = labelText;
 
-    valueLabel.setFont (juce::Font (juce::FontOptions (11.0f)));
-    valueLabel.setJustificationType (juce::Justification::centred);
+    const bool isInline = size == Size::Inline;
+    if (isInline)
+    {
+        slider.getProperties().set ("trInlineDialWidth", inlineDialWidth);
+        slider.setName (captionText);
+        valueLabel.setInterceptsMouseClicks (false, false);
+    }
+    valueLabel.setFont (juce::Font (juce::FontOptions (isInline ? 10.5f : 11.0f)));
+    valueLabel.setJustificationType (isInline ? juce::Justification::centredLeft
+                                              : juce::Justification::centred);
     // drawLabel resolves "trValueText" against the live palette, so theme /
     // accent switches restyle the readout with no per-knob bookkeeping.
     valueLabel.getProperties().set ("trValueText", 1);
@@ -63,18 +71,32 @@ void Knob::setPixelKnob (bool pixel)
 
 void Knob::paint (juce::Graphics& g)
 {
-    // v0.20: the pixel caption renders through the cached-image path - pixel
-    // style, crisp at any canvas scale.
-    auto captionRect = getLocalBounds().toFloat().removeFromBottom ((float) captionRowHeight);
-    captionRect = trgui::pixelSnapRect (*this, captionRect);
     const auto& pal = trgui::pal (*this);
     const auto colour = juce::Colour (isEnabled() ? pal.muted : pal.faint);
+    if (size == Size::Inline)
+    {
+        TonalLookAndFeel::drawPixelText (g, *this, captionText, (float) inlineDialWidth + 2.0f,
+                                         (float) getHeight() * 0.5f - 9.0f, 0.75f, colour);
+        return;
+    }
+
+    auto captionRect = getLocalBounds().toFloat().removeFromBottom ((float) captionRowHeight);
+    captionRect = trgui::pixelSnapRect (*this, captionRect);
     TonalLookAndFeel::drawPixelTextCentred (g, *this, captionRect, captionText, 1.0f, colour);
 }
 
 void Knob::resized()
 {
     auto bounds = getLocalBounds();
+    if (size == Size::Inline)
+    {
+        slider.setBounds (bounds);
+        valueLabel.setBounds (bounds.withTrimmedLeft (inlineDialWidth + 2)
+                                    .withY (bounds.getCentreY() - 3)
+                                    .withHeight (valueRowHeight));
+        return;
+    }
+
     const bool showValue = (size != Size::S) && ! compactText;
     const int textRows = showValue ? captionRowHeight + valueRowHeight : captionRowHeight;
 

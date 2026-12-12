@@ -52,4 +52,12 @@
   <PARAM id="autoGain" value="0"/>
   <PARAM id="keyAccidental" value="0"/>
   <PARAM id="filterOn" value="1"/>
+  <PARAM id="seriesPos" value="0"/>
+  <PARAM id="spreadAmt" value="100"/>
+  <PARAM id="crushTune" value="0.0"/>
+  <PARAM id="crushDifference" value="0.0"/>
+  <PARAM id="crushNotes" value="0"/>
+  <PARAM id="tremoloOn" value="0"/>
+  <PARAM id="tremoloRate" value="2"/>
+  <PARAM id="tremoloDepth" value="50"/>
 </PARAMS>

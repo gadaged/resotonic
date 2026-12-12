@@ -1,6 +1,8 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
+#include <vector>
 #include <atomic>
 #include <cstdint>
 #include <cstring>
@@ -47,11 +49,8 @@ inline bool isMinorishScale (int scaleIdx) noexcept
 inline bool keyPrefersFlatsForChord (int rootPc, bool minorQuality) noexcept
 {
     const int tonic = ((rootPc % 12) + 12) % 12;
-    // The accidental system must keep every chord tone within a single #/b:
-    // minor chords lean on their relative major's key signature (C minor ->
-    // Eb major -> flats; C# minor -> E major -> sharps); major chords go flat
-    // only where the sharp spelling would need double sharps (D#/G#/A# major
-    // are played as Eb/Ab/Bb major), while C#/F# major spell fine in sharps.
+    // Minor keys lean on the relative major. Prefer the usual tonic
+    // spelling for the enharmonic major keys with flat signatures.
     if (minorQuality)
     {
         const int relMaj = (tonic + 3) % 12;
@@ -64,11 +63,7 @@ inline bool keyPrefersFlatsForChord (int rootPc, bool minorQuality) noexcept
 // v0.19: interval-letter spelling. A chord tone's NAME = the root's letter
 // advanced by the interval (third = 2 letters up, fifth = 4, seventh = 6,
 // ninth = 8), with an accidental adjusted so the pitch class matches. This is
-    // the classical spelling: C# major -> C# E# G# (not "C# F G#"); minor
-    // chords spell through their relative major's signature, so Eb minor ->
-    // D# F# A# and Db minor -> C Eb G (single accidentals everywhere). Double
-    // accidentals fall back to the chromatic name in the chosen system (they
-    // need glyphs the pixel font does not have).
+// the standard spelling, including text forms such as Bbb and F##.
 inline juce::String spellNote (int rootPc, bool flats, int letterSteps, int targetPc)
 {
     static constexpr int kRootLetterSharp[12] = { 0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6 };
@@ -83,14 +78,10 @@ inline juce::String spellNote (int rootPc, bool flats, int letterSteps, int targ
     if (acc > 6)
         acc -= 12;                     // wrap into [-5..6]
 
-    if (acc == 0)
-        return kLetters[letterIdx];
-    if (acc == 1)
-        return juce::String (kLetters[letterIdx]) + "#";
-    if (acc == -1)
-        return juce::String (kLetters[letterIdx]) + "b";
-    // double/triple accidentals: the chromatic name in this system is the
-    // best the 5x7 pixel font can render (dim7 sevenths land here)
+    if (acc >= -2 && acc <= 2)
+        return juce::String (kLetters[letterIdx])
+               + juce::String::repeatedString (acc < 0 ? "b" : "#", std::abs (acc));
+
     return flats ? kNoteNamesFlat[((targetPc % 12) + 12) % 12]
                  : kNoteNames[((targetPc % 12) + 12) % 12];
 }
@@ -221,6 +212,12 @@ namespace ids
 
     constexpr const char* crushBits  = "crushBits"; // 16 = off
     constexpr const char* crushRate  = "crushRate"; // Hz of the zero-order hold
+    constexpr const char* crushTune = "crushTune";
+    constexpr const char* crushDifference = "crushDifference";
+    constexpr const char* crushNotes = "crushNotes";
+    constexpr const char* tremoloOn = "tremoloOn";
+    constexpr const char* tremoloRate = "tremoloRate";
+    constexpr const char* tremoloDepth = "tremoloDepth";
     constexpr const char* crushMix   = "crushMix";  // 0 = off
     constexpr const char* crushPos   = "crushPos";  // Pre resonator / Post squash
 
@@ -243,9 +240,12 @@ namespace ids
     constexpr const char* autoGain   = "autoGain";    // v0.18: match wet loudness to the dry input
     constexpr const char* keyAccidental = "keyAccidental"; // v0.20: key/chord spelling override (0 auto, 1 sharps, 2 flats)
     constexpr const char* filterOn   = "filterOn";     // v0.20: the filter has its own on switch
+    constexpr const char* seriesPos  = "seriesPos";
+    constexpr const char* spreadAmt  = "spreadAmt";
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
+void addMissingParameterDefaults (juce::ValueTree& state);
 
 //==============================================================================
 // Musical helpers (header-only, allocation-free)
@@ -312,6 +312,8 @@ struct ControlSnapshot
     float widthSt                   = 1.0f;
     float residual                  = 1.0f;   // 0..1 linear, 1 = off (v0.12)
     int   numHarmonics              = 6;
+    float series                    = 0.0f;
+    float spreadAmount              = 1.0f;
 };
 
 //==============================================================================
@@ -434,7 +436,7 @@ struct FollowInfo
 
     std::atomic<int> degree { -1 };   // scale degree of the followed note
     std::atomic<int> pc[kMaxNotes];   // pitch class of each resonator slot
-    std::atomic<int> midiIdleMs { 9999 }; // ms since the last incoming MIDI message
+    std::atomic<int> midiIdleMs { 9999 }; // ms since the last incoming MIDI note-on
     std::atomic<int> octShiftSemi { 0 }; // v0.11: audio-follow register shift, semitones (0 / +/-12)
 };
 
@@ -451,22 +453,40 @@ struct CrushScopeFrame
 using CrushScopePublisher = LatestSnapshot<CrushScopeFrame>;
 
 //==============================================================================
-// Factory presets (implementation: Presets/PresetManager.cpp)
+// Preset files and list indices are owned by the message thread.
 class PresetManager
 {
 public:
-    static constexpr int kNumPresets = 40;   // factory presets (name/resource arrays live in PresetManager.cpp)
+    static constexpr int kNumPresets = 43;
 
-    explicit PresetManager (juce::AudioProcessorValueTreeState& state);
+    explicit PresetManager (juce::AudioProcessorValueTreeState&, juce::File userDirectory = {});
 
-    juce::StringArray getPresetNames() const;   // index 0 = "Default"
-    static constexpr int getNumPresets() noexcept { return kNumPresets; }   // allocation-free (wheel stepping)
-    int getCurrentPreset() const;               // last applied index, -1 = external/user state
-    void applyPreset (int index);               // loads BinaryData XML via replaceState
-    void markExternalState() noexcept { current = -1; }   // host loaded a state: no factory preset matches
+    juce::StringArray getPresetNames() const;
+    juce::String getCurrentPresetName() const;
+    int getNumPresets() const noexcept { return kNumPresets + userFiles.size(); }
+    int getCurrentPreset() const noexcept { return current.load(); }
+    bool isDirty() const;
+    bool applyPreset (int index);
+    bool rescanUserPresets();
+    juce::Result saveUserPreset (const juce::String& name);
+
+    void markExternalState() noexcept { current.store (-1); }
 
 private:
+    struct ParameterValue
+    {
+        juce::RangedAudioParameter* parameter;
+        const std::atomic<float>* live;
+        float saved;
+    };
+
+    juce::ValueTree readUserPreset (const juce::File&) const;
+    void remember (int index, const juce::ValueTree& state);
+
     juce::AudioProcessorValueTreeState& apvts;
+    juce::File userDirectory;
+    juce::Array<juce::File> userFiles;
+    std::vector<ParameterValue> values;
     std::atomic<int> current { 0 };
 };
 

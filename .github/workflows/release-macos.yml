@@ -1,100 +1,109 @@
-name: macOS release bundles
+name: Release packages
 
 on:
-  push:
-    tags:
-      - 'v*'
   workflow_dispatch:
-    inputs:
-      release_tag:
-        description: Existing tag, such as v0.20.2. Leave blank for a build artifact.
-        required: false
-        type: string
+  push:
+    branches: [main, 'release/**']
+    paths: [VERSION]
 
 permissions:
   contents: read
 
 jobs:
-  build:
-    runs-on: macos-15
+  package:
+    name: ${{ matrix.label }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2022
+            label: Windows x64
+            asset: Windows-x64
+          - runner: macos-15
+            label: macOS Universal
+            asset: macOS-universal
+
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.release_tag || github.ref }}
 
-      - name: Check version
+      - name: Record version
         id: version
-        env:
-          REQUESTED_TAG: ${{ inputs.release_tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
+        shell: bash
         run: |
           version="$(tr -d '\r\n' < VERSION)"
-          if [[ -n "$REQUESTED_TAG" && "$REQUESTED_TAG" != "v$version" ]]; then
-            echo "::error::Tag $REQUESTED_TAG does not match VERSION $version"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::VERSION must contain a numeric release version."
             exit 1
           fi
           echo "value=$version" >> "$GITHUB_OUTPUT"
+          echo "Resotonic $version from `$(git rev-parse HEAD)`" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Configure Universal build
+      - name: Configure Windows x64
+        if: runner.os == 'Windows'
         run: |
-          cmake -S . -B build-macos -G Xcode \
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DRESOTONIC_COPY_PLUGIN=OFF -DRESOTONIC_TEXTURE_PREVIEW=OFF -DBUILD_TESTING=ON
+
+      - name: Configure macOS Universal
+        if: runner.os == 'macOS'
+        run: |
+          cmake -S . -B build -G Xcode \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
             '-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64' \
-            -DRESOTONIC_COPY_PLUGIN=OFF -DBUILD_TESTING=ON
+            -DRESOTONIC_COPY_PLUGIN=OFF -DRESOTONIC_TEXTURE_PREVIEW=OFF -DBUILD_TESTING=ON
 
-      - name: Build and run CTest
+      - name: Build and test
+        shell: bash
         run: |
-          cmake --build build-macos --config Release --parallel 3
-          ctest --test-dir build-macos -C Release --output-on-failure
+          cmake --build build --config Release --parallel 3
+          ctest --test-dir build -C Release --output-on-failure --no-tests=error
 
-      - name: Verify and package bundles
+      - name: Audit factory presets
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./tests/preset_check.ps1
+
+      - name: Package Windows
+        if: runner.os == 'Windows'
         env:
           RESOTONIC_VERSION: ${{ steps.version.outputs.value }}
         run: |
-          artefacts="build-macos/Resotonic_artefacts/Release"
+          $artefacts = 'build/Resotonic_artefacts/Release'
+          $bundle = Join-Path $artefacts 'VST3/Resotonic.vst3'
+          $standalone = Join-Path $artefacts 'Standalone'
+          foreach ($binary in @("$bundle/Contents/x86_64-win/Resotonic.vst3", "$standalone/Resotonic.exe")) {
+              if (!(Test-Path -LiteralPath $binary -PathType Leaf)) { throw "Missing $binary" }
+          }
+
+          $name = "Resotonic-$($env:RESOTONIC_VERSION)-Windows-x64"
+          $stage = New-Item -ItemType Directory -Path "dist/$name" -Force
+          Copy-Item -LiteralPath $bundle, $standalone -Destination $stage.FullName -Recurse
+          Copy-Item -LiteralPath 'LICENSE', 'CHANGELOG.md', 'docs/INSTALL.md', 'Source/GUI/Fonts/OFL-Barlow.txt' -Destination $stage.FullName
+          git rev-parse HEAD | Set-Content -LiteralPath (Join-Path $stage.FullName 'REVISION.txt') -Encoding ascii
+          Compress-Archive -LiteralPath $stage.FullName -DestinationPath "dist/$name.zip"
+
+      - name: Package macOS
+        if: runner.os == 'macOS'
+        env:
+          RESOTONIC_VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          artefacts="build/Resotonic_artefacts/Release"
           name="Resotonic-$RESOTONIC_VERSION-macOS-universal"
-          mkdir -p "dist/$name"
+          stage="dist/$name"
+          mkdir -p "$stage"
           for relative in VST3/Resotonic.vst3 AU/Resotonic.component Standalone/Resotonic.app; do
             bundle="$artefacts/$relative"
-            binary="$bundle/Contents/MacOS/Resotonic"
-            lipo -verify_arch arm64 x86_64 "$binary"
+            lipo -verify_arch arm64 x86_64 "$bundle/Contents/MacOS/Resotonic"
             codesign --force --sign - "$bundle"
             codesign --verify --strict "$bundle"
-            ditto "$bundle" "dist/$name/${relative##*/}"
+            ditto "$bundle" "$stage/${relative##*/}"
           done
-          cp README.md "dist/$name/README.md"
-          cp CHANGELOG.md "dist/$name/CHANGELOG.md"
-          cp LICENSE "dist/$name/LICENSE"
-          ditto -c -k --keepParent "dist/$name" "dist/$name.zip"
+          cp LICENSE CHANGELOG.md docs/INSTALL.md Source/GUI/Fonts/OFL-Barlow.txt "$stage/"
+          git rev-parse HEAD > "$stage/REVISION.txt"
+          ditto -c -k --keepParent "$stage" "dist/$name.zip"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Resotonic-macOS-universal
-          path: dist/Resotonic-*-macOS-universal.zip
+          name: ${{ matrix.asset }}
+          path: dist/Resotonic-${{ steps.version.outputs.value }}-${{ matrix.asset }}.zip
           if-no-files-found: error
-
-  attach:
-    needs: build
-    if: github.ref_type == 'tag' || inputs.release_tag != ''
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: Resotonic-macOS-universal
-          path: dist
-
-      - name: Attach ZIP to the existing release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
-        run: |
-          for attempt in {1..6}; do
-            if gh release view "$RELEASE_TAG" --json id >/dev/null 2>&1; then
-              gh release upload "$RELEASE_TAG" dist/Resotonic-*-macOS-universal.zip --clobber
-              exit 0
-            fi
-            if [[ "$attempt" != 6 ]]; then sleep 10; fi
-          done
-          echo "::notice::Create the GitHub Release for $RELEASE_TAG, then rerun this job to attach the ZIP."

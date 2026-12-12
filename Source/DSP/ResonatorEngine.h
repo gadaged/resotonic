@@ -53,7 +53,8 @@ public:
     // on (AO's octave series is the spread series with the ratio flattened).
     void setHarmonicSpread (bool on) noexcept { harmSpread = on; }
 
-    void process (juce::AudioBuffer<float>& buffer, const ControlSnapshot& cs, SnapshotPublisher& pub, bool publish = true);
+    void process (juce::AudioBuffer<float>& buffer, const ControlSnapshot& cs, SnapshotPublisher& pub,
+                  bool publish = true, juce::AudioBuffer<float>* resonantLayer = nullptr);
 
     // Pure parameter-only layout: safe to call from the message thread.
     static Snapshot makePredictedSnapshot (const ControlSnapshot& cs, double sampleRate,
@@ -90,27 +91,13 @@ private:
     bool   perNoteOct[kMaxSlots] = {};// same, per chord note slot (global switch ORs in)
     bool   harmSpread = false;         // v0.18: every harmonic into its own octave band
 
-    // allOct multipliers: harmonic h sits at f * 2^(h-1) (index 0 = fundamental)
-    static constexpr float kOctMult[kMaxHarmonics] =
-        { 1.0f, 2.0f, 4.0f, 8.0f, 16.0f, 32.0f, 64.0f, 128.0f, 256.0f, 512.0f };
+    using HarmonicRatios = std::array<float, kMaxHarmonics>;
+    using PlacementTable = std::array<std::array<HarmonicRatios, 2>, 2>;
+    static PlacementTable makePlacementTable (float series, float spread) noexcept;
 
-    // Band frequency for harmonic h of a slot at base f. Normal: f*h; octave
-    // series (octMode): f*2^(h-1); spread: f*2^(h-1)*r(h) with the octave-
-    // reduced ratio r = h/2^floor(log2 h) in [1,2) - the partial keeps its
-    // harmonic colour (3f -> 6f stays a fifth, 5f -> 20f a major third) and
-    // every harmonic owns one octave band, so partials cannot stack.
-    static float bandFreq (float f, int h, bool octMode, bool spread) noexcept
-    {
-        if (spread)
-        {
-            int shift = 0;
-            for (int hh = h; hh >= 2; hh >>= 1)
-                ++shift;                                       // shift = floor(log2 h)
-            const float r = (float) h / (float) (1 << shift);
-            return f * std::ldexp (r, h - 1);                  // r * 2^(h-1)
-        }
-        return f * (octMode ? kOctMult[h - 1] : (float) h);
-    }
+    PlacementTable placement {};
+    float seriesSm = 0.0f;
+    float spreadAmountSm = 1.0f;
 };
 
 } // namespace tr

@@ -78,7 +78,7 @@ void PitchFollowEngine::reset() noexcept
     cleanChange = true;
 }
 
-void PitchFollowEngine::process (const float* mono, int numSamples) noexcept
+void PitchFollowEngine::process (const float* mono, int numSamples, bool fastLegato) noexcept
 {
     if (mono == nullptr || numSamples <= 0)
         return;
@@ -102,7 +102,7 @@ void PitchFollowEngine::process (const float* mono, int numSamples) noexcept
             baseCount = 0;
             // detection only starts once a full window is available (~85 ms)
             if (windowFill == kWindow)
-                runDetection();
+                runDetection (fastLegato);
         }
     }
 }
@@ -166,7 +166,7 @@ void PitchFollowEngine::pickPeak (int plo, int phi, float thresh,
     }
 }
 
-void PitchFollowEngine::runDetection() noexcept
+void PitchFollowEngine::runDetection (bool fastLegato) noexcept
 {
     // linear copy of the ring (prefix sums need a linear layout)
     for (int i = 0; i < kWindow; ++i)
@@ -333,8 +333,20 @@ void PitchFollowEngine::runDetection() noexcept
     if (pcHoldSec > 0.0)
     {
         pcHoldSec = juce::jmax (0.0, pcHoldSec - measureSec);
-        if (pc != activePc)
+        // A new non-octave pitch can start its usual three-frame confirmation
+        // early when the complete analysis window is strongly monophonic.
+        const bool strongMonophonic = fastLegato && ! octaveCandidate && peakVal >= 0.97f
+            && ambig < 0.32f && polyHighSec <= 0.0 && lockSinceSec >= 0.075;
+        if (pc != activePc && ! strongMonophonic)
+        {
+            if (fastLegato)
+            {
+                candidatePc = -1;
+                candidateHits = 0;
+                candidateSec = candidateF0 = 0.0;
+            }
             return;
+        }
     }
 
     // --- confirmation / hold (v0.7): the published pitch class changes only
