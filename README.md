@@ -16,7 +16,7 @@ Download and extract the ZIP for your system. [GitHub Releases](https://github.c
 3. On a synth lead, try **GB Keys**. Turn up **Bits** if the distortion is too strong.
 4. For a steady pulse on a held bass note, choose **Tremolo Bass**. Lower **Depth** for a gentler pulse.
 
-![Resotonic 0.22.0 with Series and Spread in the Resonator panel](docs/resotonic-0.22.0.png)
+![Resotonic 0.22.0](docs/screenshot.png)
 
 Use **Output → Mix** to blend the effect with the original sound. Click **Save** to keep your settings. Saved presets appear under **User**.
 
