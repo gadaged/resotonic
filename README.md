@@ -1,29 +1,31 @@
 # Resotonic
 
-Resotonic is an audio effect that makes sounds ring in a chord, scale, or across all twelve semitones. Try it on a drum loop, a bass, a guitar, or a wash of noise. Layer in bitcrush, shape peaks with Squash, or pulse the output in time with Tremolo.
+Resotonic is an audio effect that boosts frequencies at notes you choose. Put it on a drum loop, a synth or noise, then pick a chord to hear those notes ring out.
 
-![Resotonic with the Glass Shimmer preset](docs/screenshot.png)
+## Install
 
-## Download
+Download and extract the ZIP for your system. [GitHub Releases](https://github.com/gadaged/resotonic/releases/latest)
 
-[Get Resotonic from Releases](https://github.com/gadaged/resotonic/releases) · [Installation](docs/INSTALL.md)
+- **Windows x64.** Copy the entire `Resotonic.vst3` folder to `C:\Program Files\Common Files\VST3`. In FL Studio, go to **Options → Manage plugins → Find installed plugins**, then add **Resotonic** to a mixer slot. To run it without a DAW, open `Standalone\Resotonic.exe`.
+- **macOS 11 or later (preview).** Copy `Resotonic.vst3` to `~/Library/Audio/Plug-Ins/VST3` or `Resotonic.component` to `~/Library/Audio/Plug-Ins/Components`. The ZIP also contains a standalone app. Both Apple silicon and Intel are supported by the build. The bundles are ad-hoc signed and are not notarized. [Full installation instructions](docs/INSTALL.md)
 
-- **Windows x64** · VST3 and Standalone.
-- **macOS Universal Preview** · VST3, AU and Standalone for Apple silicon and Intel.
+## Play something through it
 
-## Try it
+1. Play a drum or noise loop on the track with Resotonic. In the preset menu at the top, choose **Glass Shimmer**. Listen for a pitched ring over the loop.
+2. In **Harmony**, pick a **Key** and **Chord**. In **Notes**, raise one **Gain** knob to bring that note forward. Change the key while the loop plays to hear which notes are ringing.
+3. On a synth lead, try **GB Keys**. Turn up **Bits** if the distortion is too strong.
+4. For a steady pulse on a held bass note, choose **Tremolo Bass**. Lower **Depth** for a gentler pulse.
 
-1. Add **Resotonic** to a mixer insert and play audio through it.
-2. Start with **Glass Shimmer** for a bright resonant layer, **GB Keys** for digital grit, or **Tremolo Bass** for a tempo-synced pulse.
-3. Pick a **Key** and **Chord** in Harmony, then turn up a note’s **Gain**. Use **Target** to switch between chord, scale and chromatic resonance.
-4. In Bitcrush, **Notes Only** confines the effect to the resonance layer. **Difference** blends the output of two nearby bitcrush clocks for a beating texture.
-5. Use **Save** for your own preset. It will appear under **User**.
+![Resotonic 0.22.0 with Series and Spread in the Resonator panel](docs/resotonic-0.22.0.png)
 
-**Follow Audio** tracks the pitch of a monophonic input or sidechain. **Follow MIDI** depends on the DAW routing notes to the effect. See the [manual](docs/MANUAL.md#follow--midi-in-fl-studio) for FL Studio routing.
+Use **Output → Mix** to blend the effect with the original sound. Click **Save** to keep your settings. Saved presets appear under **User**.
 
-## Build from source
+For the other controls, sidechain input and MIDI routing, see the [manual](docs/MANUAL.md).
 
-Use Git, CMake 3.22 or later, and a C++ compiler. On Windows use Visual Studio 2022 with **Desktop development with C++**. On macOS use Xcode. CMake fetches JUCE at the pinned version.
+<details>
+<summary>Build from source</summary>
+
+Use Git, CMake 3.22 or later, and Visual Studio 2022 with **Desktop development with C++** on Windows or Xcode on macOS. CMake downloads JUCE.
 
 ```sh
 cmake -S . -B build -DRESOTONIC_COPY_PLUGIN=OFF
@@ -31,8 +33,8 @@ cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-Bundles are in `build/Resotonic_artefacts`. See [the changelog](CHANGELOG.md) for version history.
+Builds are in `build/Resotonic_artefacts`.
 
-## License
+</details>
 
-GNU AGPL-3.0. See [LICENSE](LICENSE). The Barlow Semi Condensed menu font uses the [SIL Open Font License](Source/GUI/Fonts/OFL-Barlow.txt).
+[Changelog](CHANGELOG.md) · [GNU AGPL-3.0](LICENSE) · [Barlow font license](Source/GUI/Fonts/OFL-Barlow.txt)
